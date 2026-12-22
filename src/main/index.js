@@ -227,14 +227,23 @@ function processArgv (argv) {
       // Ignore Spectron flags
     } else if (arg === 'data:,') {
       // Ignore weird Spectron argument
-    } else if (arg !== '.') {
-      // Ignore '.' argument, which gets misinterpreted as a torrent id, when a
-      // development copy of WebTorrent is started while a production version is
-      // running.
+    } else if (arg === '.' || isAppPath(arg)) {
+      // Ignore the app path ('.' or the full path) of a development copy. It
+      // gets misinterpreted as a torrent id when a development copy is started
+      // while another instance is running, or when Windows opens a magnet link
+      // or .torrent file with `electron.exe -- <app path> <link>` (see
+      // handlers.js), which would show Create Torrent for the source folder.
+    } else {
       torrentIds.push(arg)
     }
   })
   if (torrentIds.length > 0) {
     windows.main.dispatch('onOpen', torrentIds)
   }
+}
+
+function isAppPath (arg) {
+  if (config.IS_PRODUCTION) return false
+  const path = require('path')
+  return path.resolve(arg).toLowerCase() === path.resolve(config.ROOT_PATH).toLowerCase()
 }

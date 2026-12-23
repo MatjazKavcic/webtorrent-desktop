@@ -38,7 +38,7 @@ if (config.IS_PRODUCTION) {
 if (process.platform === 'win32') {
   const squirrelWin32 = require('./squirrel-win32')
   shouldQuit = squirrelWin32.handleEvent(argv[0])
-  argv = argv.filter((arg) => !arg.includes('--squirrel'))
+  argv = argv.filter((arg) => !arg.startsWith('--squirrel'))
 }
 
 if (config.IS_PORTABLE) {
@@ -55,8 +55,13 @@ if (!shouldQuit) {
   // to the user data folder, so the Portable App has its own.
   //
   // The arguments are sent without the app path of a development copy, since the other
-  // instance may be an installed app that doesn't know it.
-  const newArgv = argv.filter(arg => arg !== '.' && !isAppPath(arg))
+  // instance may be an installed app that doesn't know it. It can also have another working
+  // directory, so files need their full path.
+  const fs = require('fs')
+  const path = require('path')
+  const newArgv = argv
+    .filter(arg => arg !== '.' && !isAppPath(arg))
+    .map(arg => fs.existsSync(arg) ? path.resolve(arg) : arg)
   if (!app.requestSingleInstanceLock({ argv: newArgv })) {
     shouldQuit = true
   }

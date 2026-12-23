@@ -80,6 +80,14 @@ $ npm run watch
 $ npm test
 ```
 
+### Run the smoke test
+
+Starts the app with a temporary config, and checks that it plays a video.
+
+```
+$ npm run test-smoke
+```
+
 ### Run integration tests
 
 ```

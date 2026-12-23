@@ -132,6 +132,7 @@
     "package": "node ./bin/package.js",
     "start": "npm run build && electron --no-sandbox .",
     "test": "standard && depcheck --ignores=standard,webrtc-polyfill --ignore-dirs=build,dist && npm run test-unit",
+    "test-smoke": "npm run build && electron --no-sandbox -r ./test/smoke.js .",
     "test-unit": "tape \"test/unit/*.js\"",
     "test-integration": "npm run build && node ./test",
     "update-authors": "./bin/update-authors.sh",

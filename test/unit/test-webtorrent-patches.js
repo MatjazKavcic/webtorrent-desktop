@@ -1,6 +1,11 @@
 const test = require('tape')
 
-const { loadWebTorrent, getCacheSlots, getWindowsPaths } = require('../../src/renderer/lib/webtorrent-patches')
+const {
+  loadWebTorrent,
+  getCacheSlots,
+  getWindowsPaths,
+  MAX_CONNECT_ATTEMPTS_ENTRIES
+} = require('../../src/renderer/lib/webtorrent-patches')
 
 const MB = 1024 * 1024
 
@@ -81,6 +86,32 @@ test('file names: allowed on Windows, unique, and unchanged elsewhere', async t 
     process.platform === 'win32' ? 'Episode One.mp4' : 'Episode: One?.mp4')
 })
 
+test('web seeds: original file names, escaped', async t => {
+  await loadWebTorrent()
+  const { default: WebConn } = await import('webtorrent/lib/webconn.js')
+  const http = require('http')
+  const urls = []
+  const server = http.createServer((req, res) => { urls.push(req.url); res.end('ab') })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.teardown(() => server.close())
+
+  const torrent = {
+    path: '/x',
+    pieceLength: 4,
+    files: [{ path: 'changed', offset: 0, length: 2 }, { path: 'b.mp4', offset: 2, length: 2 }],
+    _originalPaths: [['a', 'Is it #1?.mp4'].join(require('path').sep)]
+  }
+  const conn = Object.assign(Object.create(WebConn.prototype), {
+    url: `http://127.0.0.1:${server.address().port}/seed/`, _torrent: torrent
+  })
+  const data = await new Promise((resolve, reject) => {
+    conn.httpRequest(0, 0, 4, (err, data) => err ? reject(err) : resolve(data))
+  })
+  t.equal(Buffer.from(data).toString(), 'abab')
+  t.deepEqual(urls.sort(), ['/seed/a/Is%20it%20%231%3F.mp4', '/seed/b.mp4'])
+  t.equal(conn._torrent, torrent)
+})
+
 test('peers: tries another connection method each time', async t => {
   const attempts = []
   const torrent = await createTorrent({
@@ -97,6 +128,9 @@ test('peers: tries another connection method each time', async t => {
   for (let i = 0; i < 4; i++) torrent._addPeer(addr, 'utp')
   t.deepEqual(attempts, ['tcpOutgoing 1', 'utpOutgoing 1', 'tcpOutgoing 0', 'tcpOutgoing 1'])
   t.equal(torrent.client.secure, 1, 'setting restored')
+
+  for (let i = 0; i < 2 * MAX_CONNECT_ATTEMPTS_ENTRIES; i++) torrent._addPeer(`10.1.${i >> 8}.${i & 255}:1`, 'utp')
+  t.equal(torrent._connectAttempts.size, MAX_CONNECT_ATTEMPTS_ENTRIES, 'history is limited')
 
   attempts.length = 0
   for (let i = 0; i < 2; i++) torrent._addPeer('[::1]:6881', 'tcp')

@@ -4,7 +4,6 @@
  * Builds app binaries for Mac, Windows, and Linux.
  */
 
-const { packager } = require('@electron/packager')
 const cp = require('child_process')
 const fs = require('fs')
 const minimist = require('minimist')
@@ -35,6 +34,12 @@ const argv = minimist(process.argv.slice(2), {
     'package'
   ]
 })
+
+// Load this only after node_modules has been replaced. It contains a native module, and
+// Windows can't delete that while it is in use.
+function packager (opts) {
+  return require('@electron/packager').packager(opts)
+}
 
 function build () {
   console.log('Installing node_modules...')

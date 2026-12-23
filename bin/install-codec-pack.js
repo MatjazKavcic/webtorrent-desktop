@@ -10,7 +10,7 @@
 const fs = require('fs')
 const https = require('https')
 const path = require('path')
-const { execSync } = require('child_process')
+const { execFileSync, execSync } = require('child_process')
 
 const getTargetArch = require('./target-arch')
 
@@ -166,10 +166,10 @@ function download (url, dest) {
 
 function extractZip (zipPath, destDir) {
   if (process.platform === 'win32') {
-    execSync(
-      `powershell -NoProfile -Command "Expand-Archive -Path '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force"`,
-      { stdio: 'inherit' }
-    )
+    // Comes with Windows 10 and later. Use the full path: Git has a tar without zip support.
+    const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+    fs.mkdirSync(destDir, { recursive: true })
+    execFileSync(tar, ['-xf', zipPath, '-C', destDir], { stdio: 'inherit' })
     return
   }
   execSync(`unzip -o "${zipPath}" -d "${destDir}"`, { stdio: 'inherit' })

@@ -4,12 +4,6 @@
  * WebTorrent is an ES module that uses top-level await, so it can only be loaded
  * with `import()`, not with `require()`.
  */
-module.exports = {
-  loadWebTorrent,
-  getCacheSlots,
-  getWindowsPaths
-}
-
 const crypto = require('crypto')
 const path = require('path')
 
@@ -27,13 +21,27 @@ const CONNECTION_METHODS = [
   { type: 'tcp', secure: 0 }
 ]
 
+// How many peers to remember the connection attempts of, for each torrent
+const MAX_CONNECT_ATTEMPTS_ENTRIES = 1000
+
+module.exports = {
+  loadWebTorrent,
+  getCacheSlots,
+  getWindowsPaths,
+  MAX_CONNECT_ATTEMPTS_ENTRIES
+}
+
 async function loadWebTorrent () {
-  const [{ default: WebTorrent }, { default: Torrent }, { default: Wire }] = await Promise.all([
+  const [
+    { default: WebTorrent }, { default: Torrent }, { default: WebConn }, { default: Wire }
+  ] = await Promise.all([
     import('webtorrent'),
     import('webtorrent/lib/torrent.js'),
+    import('webtorrent/lib/webconn.js'),
     import('bittorrent-protocol')
   ])
   patchTorrent(Torrent.prototype)
+  patchWebSeeds(WebConn.prototype)
   patchEncryption(Wire)
   return WebTorrent
 }
@@ -78,7 +86,8 @@ function patchTorrent (proto) {
     // WebTorrent leaves out characters that Windows doesn't allow when it writes a file,
     // but doesn't change `file.path`. The app needs the real path to find the file.
     if (process.platform === 'win32' && this.files) {
-      const paths = getWindowsPaths(this.files.map(file => file.path))
+      this._originalPaths = this.files.map(file => file.path)
+      const paths = getWindowsPaths(this._originalPaths)
       this.files.forEach((file, i) => { file.path = paths[i] })
     }
   }
@@ -102,7 +111,7 @@ function patchTorrent (proto) {
     if (client) client.secure = method.secure
     try {
       const newPeer = addPeer.call(this, peer, method.type, source)
-      if (newPeer) this._connectAttempts.set(peer, attempt + 1)
+      if (newPeer) rememberAttempts(this._connectAttempts, peer, attempt + 1)
       return newPeer
     } finally {
       if (client) client.secure = secure
@@ -113,8 +122,50 @@ function patchTorrent (proto) {
   proto._onWire = function (wire, addr) {
     // This method works, so use it again to reconnect
     const attempts = this._connectAttempts?.get(addr)
-    if (attempts) this._connectAttempts.set(addr, attempts - 1)
+    if (attempts) rememberAttempts(this._connectAttempts, addr, attempts - 1)
     onWire.call(this, wire, addr)
+  }
+}
+
+function rememberAttempts (connectAttempts, addr, attempts) {
+  connectAttempts.delete(addr) // Move it to the end
+  if (attempts > 0) connectAttempts.set(addr, attempts)
+  if (connectAttempts.size > MAX_CONNECT_ATTEMPTS_ENTRIES) {
+    connectAttempts.delete(connectAttempts.keys().next().value) // The oldest one
+  }
+}
+
+// WebTorrent doesn't escape file names in the URLs of web seeds, so names with characters
+// such as # or ? don't work. Also use the original names, see getWindowsPaths.
+function patchWebSeeds (proto) {
+  if (proto._isPatched) return
+  if (!/requestedFile\.path/.test(proto.httpRequest)) {
+    throw new Error('webtorrent-patches.js does not match the installed version of webtorrent')
+  }
+
+  proto._isPatched = true
+
+  const httpRequest = proto.httpRequest
+  proto.httpRequest = function (...args) {
+    const torrent = this._torrent
+    // It reads everything it needs from the torrent before it returns
+    this._torrent = {
+      path: torrent.path,
+      pieceLength: torrent.pieceLength,
+      files: torrent.files.map(({ offset, length, path: filePath }, i) => ({
+        offset,
+        length,
+        path: (torrent._originalPaths?.[i] ?? filePath)
+          .split(path.sep)
+          .map(encodeURIComponent)
+          .join('/')
+      }))
+    }
+    try {
+      return httpRequest.apply(this, args)
+    } finally {
+      this._torrent = torrent
+    }
   }
 }
 

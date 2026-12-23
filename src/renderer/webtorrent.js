@@ -125,7 +125,8 @@ function startTorrenting (torrentKey, torrentID, path, fileModtimes, selections)
 
   const torrent = client.add(torrentID, {
     path,
-    fileModtimes
+    // Earlier versions of the app also saved these for torrents with incomplete files
+    fileModtimes: selections && selections.includes(false) ? undefined : fileModtimes
   })
   torrent.key = torrentKey
 
@@ -161,7 +162,10 @@ function addTorrentEvents (torrent) {
     ipcRenderer.send('wt-parsed', torrent.key, torrent.infoHash, torrent.magnetURI))
   torrent.on('metadata', torrentMetadata)
   torrent.on('ready', torrentReady)
-  torrent.on('done', () => checkSelectionDone(torrent))
+  torrent.on('done', () => {
+    checkSelectionDone(torrent)
+    saveFileModtimes(torrent)
+  })
 
   function torrentMetadata () {
     const info = getTorrentInfo(torrent)
@@ -184,7 +188,7 @@ function addTorrentEvents (torrent) {
 function checkSelectionDone (torrent) {
   const files = torrent.selectedFiles || torrent.files
   const wasDone = torrent.isSelectionDone
-  torrent.isSelectionDone = files.every(file => file.done)
+  torrent.isSelectionDone = files.length > 0 && files.every(file => file.done)
   if (torrent.isSelectionDone && !wasDone) torrentDone(torrent)
 }
 
@@ -193,7 +197,11 @@ function torrentDone (torrent) {
   ipcRenderer.send('wt-done', torrent.key, info)
 
   updateTorrentProgress()
+}
 
+// If these didn't change, WebTorrent assumes on the next start that all files are complete.
+// So only save them when that's true, not when just the selected files are.
+function saveFileModtimes (torrent) {
   torrent.getFileModtimes((err, fileModtimes) => {
     if (err) return onError(err)
     ipcRenderer.send('wt-file-modtimes', torrent.key, fileModtimes)

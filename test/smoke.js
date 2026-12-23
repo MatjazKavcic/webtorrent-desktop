@@ -34,6 +34,9 @@ async function run () {
   await waitFor('app', () => evaluate(main, '!!(window.state && window.dispatch)'))
   console.log('ok - app started, uTP:', await evaluate(hidden, 'client.utp'))
 
+  // The app adds its default trackers, even to private torrents. Don't announce this one.
+  await evaluate(hidden, 'client.tracker = false; globalThis.WEBTORRENT_ANNOUNCE = []; 0')
+
   const options = {
     name: path.basename(VIDEO),
     path: path.dirname(VIDEO),
@@ -44,6 +47,7 @@ async function run () {
   await evaluate(main, `dispatch('createTorrent', ${JSON.stringify(options)}); 0`)
   const infoHash = await waitFor('torrent', () => evaluate(main, `
     state.saved.torrents.find(t => t.name === ${JSON.stringify(options.name)} && t.status === 'seeding')?.infoHash`))
+  if (await evaluate(hidden, 'client.torrents[0].announce.length')) throw new Error('Torrent has trackers')
   console.log('ok - torrent created')
 
   await evaluate(main, `dispatch('playFile', '${infoHash}', 0); 0`)

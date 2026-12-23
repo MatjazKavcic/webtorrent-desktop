@@ -219,8 +219,15 @@ async function load (cb) {
   const { announceList } = await import('create-torrent')
   defaultAnnounceList = announceList.map((arr) => arr[0])
 
-  appConfig.filePath = path.join(config.CONFIG_PATH, 'config.json')
-  let saved = await appConfig.read()
+  let saved
+  try {
+    appConfig.filePath = path.join(config.CONFIG_PATH, 'config.json')
+    saved = await appConfig.read()
+  } catch (err) {
+    // Not called directly, since this function would swallow an error that `cb` throws
+    process.nextTick(cb, err)
+    return
+  }
 
   if (!saved || !saved.version) {
     console.log('Missing config file: Creating new one')

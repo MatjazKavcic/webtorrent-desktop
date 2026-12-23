@@ -452,7 +452,7 @@ function selectDevice (index) {
   // Start casting
   const player = getPlayer(location)
   const server = state.server
-  const attempt = currentAttempt = {}
+  const attempt = currentAttempt = { player }
   player.device = devices[index]
   getLocalAddress(player.device.host, address => {
     // Did the user stop casting or close the player in the meantime?
@@ -482,9 +482,9 @@ function stop () {
   const player = getPlayer()
   if (player) {
     player.stop(() => {
-      if (currentAttempt) return // The user has already started casting again
-      player.device = null
-      stoppedCasting()
+      // The user may have started casting again already
+      if (!currentAttempt || currentAttempt.player !== player) player.device = null
+      if (!currentAttempt) stoppedCasting()
     })
     clearInterval(statusInterval)
   } else {

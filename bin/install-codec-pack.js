@@ -12,6 +12,8 @@ const https = require('https')
 const path = require('path')
 const { execSync } = require('child_process')
 
+const getTargetArch = require('./target-arch')
+
 const ROOT = path.join(__dirname, '..')
 const pkg = require(path.join(ROOT, 'package.json'))
 
@@ -56,7 +58,7 @@ function main () {
     return
   }
 
-  installCodecPack(distDir, tag, electronVersion)
+  installCodecPack(distDir, tag, electronVersion, process.platform, getTargetArch())
     .catch(err => {
       console.error('Codec pack: install failed:', err.message)
       process.exitCode = 1
@@ -64,7 +66,7 @@ function main () {
 }
 
 // platform/arch are the *target* (they differ from the host when packaging for other platforms)
-function installCodecPack (distDir, tag, electronVersion, platform = process.platform, arch = process.arch) {
+function installCodecPack (distDir, tag, electronVersion, platform, arch) {
   const platformKey = getPlatformKey(platform, arch)
   if (!platformKey) {
     console.warn(`Codec pack: unsupported platform ${platform}/${arch}, keeping stock FFmpeg`)

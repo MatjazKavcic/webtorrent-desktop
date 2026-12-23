@@ -526,9 +526,9 @@ function onError (err) {
 
 const editableHtmlTags = new Set(['input', 'textarea'])
 
-function onPaste (e) {
+async function onPaste (e) {
   if (e && editableHtmlTags.has(e.target.tagName.toLowerCase())) return
-  controllers.torrentList().addTorrent(electron.clipboard.readText())
+  controllers.torrentList().addTorrent(await ipcRenderer.invoke('readClipboard'))
 
   update()
 }

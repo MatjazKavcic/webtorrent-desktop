@@ -6,10 +6,12 @@
  */
 module.exports = {
   loadWebTorrent,
-  getCacheSlots
+  getCacheSlots,
+  getWindowsPaths
 }
 
 const crypto = require('crypto')
+const path = require('path')
 
 const MAX_CACHE_SLOTS = 20 // WebTorrent's own default
 const MAX_CACHE_BYTES = 64 * 1024 * 1024
@@ -72,6 +74,13 @@ function patchTorrent (proto) {
   proto._processParsedTorrent = function (parsedTorrent) {
     processParsedTorrent.call(this, parsedTorrent)
     if (this.pieceLength) this._storeCacheSlots = getCacheSlots(this.pieceLength)
+
+    // WebTorrent leaves out characters that Windows doesn't allow when it writes a file,
+    // but doesn't change `file.path`. The app needs the real path to find the file.
+    if (process.platform === 'win32' && this.files) {
+      const paths = getWindowsPaths(this.files.map(file => file.path))
+      this.files.forEach((file, i) => { file.path = paths[i] })
+    }
   }
 
   // WebTorrent tries a peer four times over uTP before it tries TCP. For peers that only
@@ -146,6 +155,26 @@ function patchEncryption (Wire) {
 
 function canUseUtp (torrent, addr) {
   return torrent.client?.utp && torrent._isIPv4(addr.slice(0, addr.lastIndexOf(':')))
+}
+
+// Replaces characters that Windows doesn't allow, and keeps the paths unique
+function getWindowsPaths (paths) {
+  const used = new Set()
+  return paths.map(original => {
+    const safe = original
+      .split('\\')
+      // Windows also ignores dots and spaces at the end of a name
+      // eslint-disable-next-line no-control-regex
+      .map(name => name.replace(/[<>:"/|?*\u0000-\u001F]/g, '').replace(/[. ]+$/, '') || '_')
+      .join('\\')
+    const { dir, name, ext } = path.win32.parse(safe)
+    let unique = safe
+    for (let i = 2; used.has(unique.toLowerCase()); i++) {
+      unique = path.win32.join(dir, `${name} (${i})${ext}`)
+    }
+    used.add(unique.toLowerCase())
+    return unique
+  })
 }
 
 function getCacheSlots (pieceLength) {

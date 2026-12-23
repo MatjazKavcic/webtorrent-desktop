@@ -1,6 +1,6 @@
 const test = require('tape')
 
-const { loadWebTorrent, getCacheSlots } = require('../../src/renderer/lib/webtorrent-patches')
+const { loadWebTorrent, getCacheSlots, getWindowsPaths } = require('../../src/renderer/lib/webtorrent-patches')
 
 const MB = 1024 * 1024
 
@@ -57,6 +57,28 @@ test('cache: limited by size', t => {
   t.equal(getCacheSlots(16 * MB), 4)
   t.equal(getCacheSlots(64 * MB), 2)
   t.end()
+})
+
+test('file names: allowed on Windows, unique, and unchanged elsewhere', async t => {
+  t.deepEqual(getWindowsPaths([
+    'Show\\Episode: One.mp4',
+    'Show\\Episode One.mp4',
+    'Show\\episode? one.mp4',
+    'What?\\a.txt',
+    'Etc...\\???',
+    'plain.mkv'
+  ]), [
+    'Show\\Episode One.mp4',
+    'Show\\Episode One (2).mp4',
+    'Show\\episode one (3).mp4',
+    'What\\a.txt',
+    'Etc\\_',
+    'plain.mkv'
+  ])
+
+  const { default: getReservedRegex } = await import('filename-reserved-regex')
+  t.equal('Episode: One?.mp4'.replace(getReservedRegex(), ''),
+    process.platform === 'win32' ? 'Episode One.mp4' : 'Episode: One?.mp4')
 })
 
 test('peers: tries another connection method each time', async t => {

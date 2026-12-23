@@ -1,6 +1,6 @@
 const React = require('react')
 const TextField = require('material-ui/TextField').default
-const { clipboard } = require('electron')
+const { ipcRenderer } = require('electron')
 
 const ModalOKCancel = require('./modal-ok-cancel')
 const { dispatch, dispatcher } = require('../lib/dispatcher')
@@ -30,9 +30,12 @@ module.exports = class OpenTorrentAddressModal extends React.Component {
     )
   }
 
-  componentDidMount () {
+  async componentDidMount () {
     this.torrentURL.input.focus()
-    const clipboardContent = clipboard.readText()
+    const clipboardContent = await ipcRenderer.invoke('readClipboard')
+
+    // The user may have closed the dialog or started to type in the meantime
+    if (!this.torrentURL || this.torrentURL.input.value) return
 
     if (isMagnetLink(clipboardContent)) {
       this.torrentURL.input.value = clipboardContent

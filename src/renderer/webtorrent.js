@@ -7,14 +7,13 @@ const { ipcRenderer } = require('electron')
 const fs = require('fs')
 const networkAddress = require('network-address')
 const path = require('path')
-const { Readable } = require('stream')
 
 const config = require('../config')
 const { TorrentKeyNotFoundError } = require('./lib/errors')
 const createTorrentServer = require('./lib/torrent-server')
 const torrentPoster = require('./lib/torrent-poster')
 const TorrentProgress = require('./lib/torrent-progress')
-const { prioritizeFastStart } = require('./lib/torrent-stream')
+const { createFileStream, prioritizeFastStart } = require('./lib/torrent-stream')
 const { loadWebTorrent } = require('./lib/webtorrent-patches')
 
 /**
@@ -116,7 +115,8 @@ function setGlobalTrackers (globalTrackers) {
 function startTorrenting (torrentKey, torrentID, path, fileModtimes, selections) {
   console.log('starting torrent %s: %s', torrentKey, torrentID)
 
-  if (typeof torrentID === 'string' && /\.torrent$/i.test(torrentID)) {
+  const isFilePath = typeof torrentID === 'string' && !/^https?:/i.test(torrentID)
+  if (isFilePath && /\.torrent$/i.test(torrentID)) {
     if (!fs.existsSync(torrentID)) {
       ipcRenderer.send('wt-error', torrentKey, `Torrent file not found: ${torrentID}`)
       return
@@ -161,7 +161,7 @@ function addTorrentEvents (torrent) {
     ipcRenderer.send('wt-parsed', torrent.key, torrent.infoHash, torrent.magnetURI))
   torrent.on('metadata', torrentMetadata)
   torrent.on('ready', torrentReady)
-  torrent.on('done', torrentDone)
+  torrent.on('done', () => checkSelectionDone(torrent))
 
   function torrentMetadata () {
     const info = getTorrentInfo(torrent)
@@ -177,18 +177,27 @@ function addTorrentEvents (torrent) {
 
     updateTorrentProgress()
   }
+}
 
-  function torrentDone () {
-    const info = getTorrentInfo(torrent)
-    ipcRenderer.send('wt-done', torrent.key, info)
+// The app considers a torrent done when all files that the user selected are. WebTorrent's
+// own `done` event waits for the other files too.
+function checkSelectionDone (torrent) {
+  const files = torrent.selectedFiles || torrent.files
+  const wasDone = torrent.isSelectionDone
+  torrent.isSelectionDone = files.every(file => file.done)
+  if (torrent.isSelectionDone && !wasDone) torrentDone(torrent)
+}
 
-    updateTorrentProgress()
+function torrentDone (torrent) {
+  const info = getTorrentInfo(torrent)
+  ipcRenderer.send('wt-done', torrent.key, info)
 
-    torrent.getFileModtimes((err, fileModtimes) => {
-      if (err) return onError(err)
-      ipcRenderer.send('wt-file-modtimes', torrent.key, fileModtimes)
-    })
-  }
+  updateTorrentProgress()
+
+  torrent.getFileModtimes((err, fileModtimes) => {
+    if (err) return onError(err)
+    ipcRenderer.send('wt-file-modtimes', torrent.key, fileModtimes)
+  })
 }
 
 // Produces a JSON saveable summary of a torrent
@@ -315,11 +324,15 @@ function getAudioMetadata (infoHash, index) {
     }
   }
   const mm = require('music-metadata')
-  const onMetadata = file.done
+  let onMetadata
+  if (file.done) {
     // If completed; use direct file access
-    ? mm.parseFile(path.join(torrent.path, file.path), options)
-    // otherwise stream
-    : mm.parseStream(Readable.from(file), { path: file.name, size: file.length }, options)
+    onMetadata = mm.parseFile(path.join(torrent.path, file.path), options)
+  } else {
+    const stream = createFileStream(file, { start: 0, end: file.length - 1, background: true })
+    onMetadata = mm.parseStream(stream, { path: file.name, size: file.length }, options)
+      .finally(() => stream.destroy())
+  }
 
   onMetadata
     .then(
@@ -370,6 +383,12 @@ function selectFiles (torrentOrInfoHash, selections) {
   const files = torrent.files.filter((file, i) => selections[i])
   prioritizeFastStart(torrent, files)
   files.forEach(file => file.select())
+
+  if (!torrent.selectedFiles) {
+    torrent.files.forEach(file => file.on('done', () => checkSelectionDone(torrent)))
+  }
+  torrent.selectedFiles = files
+  checkSelectionDone(torrent)
 }
 
 // Gets a WebTorrent handle by infoHash. Unlike client.get() this is synchronous.

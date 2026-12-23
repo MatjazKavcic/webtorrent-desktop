@@ -75,6 +75,12 @@ test('stream: waits for missing pieces, which are prioritized', async t => {
   t.equal(torrent.listenerCount('verified'), 0)
 })
 
+test('stream: does not update priorities for pieces that are there', async t => {
+  const torrent = createTorrent(ALL)
+  await read(createFileStream(torrent.files[0], { start: 0, end: 8999 }))
+  t.equal(torrent.urgent, null)
+})
+
 test('stream: a background stream requests one piece at a time', async t => {
   const torrent = createTorrent([0])
   const promise = read(createFileStream(torrent.files[0], { start: 0, end: 2499, background: true }))

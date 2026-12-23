@@ -70,6 +70,17 @@ async function * readFile (file, start, end, background, signal) {
   const lastPiece = Math.floor(lastByte / pieceLength)
   const numAhead = Math.ceil(URGENT_BYTES / pieceLength)
 
+  let urgentEnd = firstPiece - 1 // Last piece that was checked for urgency
+  const markUrgent = piece => {
+    const from = Math.max(piece, urgentEnd + 1)
+    const to = Math.min(piece + numAhead, lastPiece)
+    urgentEnd = Math.max(urgentEnd, to)
+    // This is expensive, so only do it if there is something to download
+    for (let i = from; i <= to; i++) {
+      if (!torrent.bitfield.get(i)) return torrent.critical(i, to)
+    }
+  }
+
   let selection = null
   const select = (from, to) => {
     deselect()
@@ -89,7 +100,7 @@ async function * readFile (file, start, end, background, signal) {
 
       const isMissing = !torrent.bitfield.get(piece)
       if (background && isMissing) select(piece, piece)
-      if (!background) torrent.critical(piece, Math.min(piece + numAhead, lastPiece))
+      if (!background) markUrgent(piece)
       if (isMissing && !await waitForPiece(torrent, piece, signal)) return
 
       const pieceStart = piece * pieceLength

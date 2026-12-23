@@ -85,8 +85,9 @@ function patchTorrent (proto) {
 
     // WebTorrent leaves out characters that Windows doesn't allow when it writes a file,
     // but doesn't change `file.path`. The app needs the real path to find the file.
-    if (process.platform === 'win32' && this.files) {
-      // This runs twice for .torrent files, so don't overwrite the original paths
+    if (process.platform === 'win32' && this.files?.length) {
+      // This runs twice, so don't overwrite the original paths. For magnet links there are
+      // no files yet the first time.
       if (!this._originalPaths) this._originalPaths = this.files.map(file => file.path)
       const paths = getWindowsPaths(this._originalPaths)
       this.files.forEach((file, i) => { file.path = paths[i] })

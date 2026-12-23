@@ -1,5 +1,6 @@
 /**
- * Starts the app, creates a torrent from a video, and checks that the video plays.
+ * Starts the app, creates a torrent from a video, and checks that the video plays. Then
+ * downloads it from the app with a second client, which only gets the magnet link.
  * Runs inside the main process: `electron -r ./test/smoke.js .`
  */
 process.env.NODE_ENV = 'test' // Use a temporary config folder, see src/config.js
@@ -54,6 +55,20 @@ async function run () {
   await waitFor('playback', () => evaluate(main, `
     document.querySelector('video:not(#preview)')?.currentTime > 0.5 && state.playing.location === 'local'`))
   console.log('ok - video plays')
+
+  const downloadPath = path.join(config.CONFIG_PATH, 'magnet')
+  await evaluate(hidden, `
+    window.peer = new client.constructor({ dht: false, tracker: false, lsd: false, natUpnp: false, natPmp: false })
+    peer.on('error', err => { window.peerError = err.stack })
+    peer.add(client.torrents[0].magnetURI, { path: ${JSON.stringify(downloadPath)} })
+      .on('infoHash', function () { this.addPeer('127.0.0.1:' + client.torrentPort) })
+    0`)
+  await waitFor('download', () => evaluate(hidden, 'peer.torrents[0].done')).catch(async err => {
+    throw new Error(`${err.message} ${await evaluate(hidden, 'window.peerError')}`)
+  })
+  const downloaded = fs.readFileSync(path.join(downloadPath, options.name))
+  if (!downloaded.equals(fs.readFileSync(VIDEO))) throw new Error('Downloaded file differs')
+  console.log('ok - magnet link downloads')
 }
 
 function findWindow (page) {

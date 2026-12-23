@@ -92,6 +92,8 @@ test('file names: original paths survive processing the metadata twice', async t
   t.teardown(() => Object.defineProperty(process, 'platform', platform))
 
   const torrent = await createTorrent({ client: {}, private: true, _debug: () => {} })
+  // Magnet links have no files at first
+  torrent._processParsedTorrent({ files: [], announce: [], urlList: [], private: true })
   const parsed = { files: [{ path: 'Show\\a: b.mp4' }], pieceLength: 1, announce: [], urlList: [], private: true }
   torrent._processParsedTorrent(parsed)
   torrent._processParsedTorrent(torrent)

@@ -66,6 +66,9 @@ This needs Node.js 22.18 or later (22.x), or 24.11 or later.
 $ npm start
 ```
 
+This also installs the dependencies if they are missing or outdated, for example after
+switching to another branch.
+
 ### Watch the code
 
 Restart the app automatically every time code changes. Useful during development.

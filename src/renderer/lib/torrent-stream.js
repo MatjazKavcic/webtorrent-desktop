@@ -79,7 +79,8 @@ async function * readFile (file, start, end, background, signal) {
   const numAhead = Math.ceil(URGENT_BYTES / pieceLength)
   const numRush = Math.floor(RUSH_BYTES / pieceLength)
 
-  const playerRange = { from: firstPiece, to: firstPiece + numAhead }
+  const playerRange = { from: firstPiece, to: Math.min(firstPiece + numAhead, lastPiece) }
+  let hasSwitched = false
 
   let urgentEnd = firstPiece - 1 // Last piece that was checked for urgency
   const markUrgent = piece => {
@@ -107,7 +108,6 @@ async function * readFile (file, start, end, background, signal) {
     if (!background) {
       if (!playerRanges.has(torrent)) playerRanges.set(torrent, new Set())
       playerRanges.get(torrent).add(playerRange)
-      switchToPlayerRanges(torrent)
       select(firstPiece, lastPiece)
     }
 
@@ -115,11 +115,14 @@ async function * readFile (file, start, end, background, signal) {
       if (signal.aborted || torrent.destroyed) return
 
       playerRange.from = piece
-      playerRange.to = piece + numAhead
+      playerRange.to = Math.min(piece + numAhead, lastPiece)
       const isMissing = !torrent.bitfield.get(piece)
       if (background && isMissing) select(piece, piece)
       if (!background) markUrgent(piece)
       if (isMissing) {
+        // Only at the first missing piece. After that, peers know what the player needs.
+        if (!background && !hasSwitched) switchToPlayerRanges(torrent)
+        hasSwitched = true
         const stopRushing = background ? null : rushPieces(torrent, piece, Math.min(piece + numRush, lastPiece))
         const isThere = await waitForPiece(torrent, piece, signal)
         stopRushing?.()

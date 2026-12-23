@@ -18,11 +18,20 @@ const MAX_QUEUE_SECONDS = 1
 
 // Peers send what they were asked for in order, which can take seconds. So when the viewer
 // jumps to another position, cancel everything that isn't needed there. Otherwise, all peers
-// would first finish the previous part of the video.
+// would first finish the previous part of the video. Peers that have nothing that is needed
+// there can go on.
 // `ranges` has the pieces to keep: a list of { from, to }.
 function cancelOtherRequests (torrent, ranges) {
+  const missing = []
+  for (const { from, to } of ranges) {
+    for (let piece = from; piece <= to; piece++) {
+      if (!torrent.bitfield.get(piece)) missing.push(piece)
+    }
+  }
+
   for (const wire of torrent.wires) {
     if (wire.type === 'webSeed') continue // Can't cancel its requests
+    if (!missing.some(piece => wire.peerPieces.get(piece))) continue
     wire.requests
       .filter(({ piece }) => !ranges.some(({ from, to }) => piece >= from && piece <= to))
       .forEach(request => cancelRequest(wire, request))
@@ -116,9 +125,7 @@ function getSecondsForNext ({ wire, blocksPerSecond }) {
   return (wire.requests.length + 1) / blocksPerSecond
 }
 
-function cancelRequest (wire, request) {
-  // Cancelling makes the block available for other peers. If WebTorrent did that already,
-  // doing it again would download the block twice.
-  if (request.isReleased) request.callback = () => {}
-  wire.cancel(request.piece, request.offset, request.length)
+// This also makes the block available for other peers
+function cancelRequest (wire, { piece, offset, length }) {
+  wire.cancel(piece, offset, length)
 }

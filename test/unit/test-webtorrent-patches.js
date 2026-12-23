@@ -175,3 +175,44 @@ test('encryption: peers can connect, each with its own key', async t => {
   t.deepEqual(await Promise.all([connect(), connect(), connect()]), [infoHash, infoHash, infoHash])
   t.equal(new Set(publicKeys).size, 3, 'keys differ')
 })
+
+test('requests: a slow peer that fails later does not cause a second download', async t => {
+  const torrent = await createTorrent({
+    destroyed: false,
+    ready: true,
+    bitfield: { get: () => false },
+    _reservations: [],
+    _debug: () => {},
+    _update: () => {}
+  })
+  const { default: Wire } = await import('bittorrent-protocol')
+  // A stand-in for a piece with a single block
+  let isFree = true
+  torrent.pieces = [{
+    reserve: () => {
+      if (!isFree) return -1
+      isFree = false
+      return 0
+    },
+    cancel: () => { isFree = true },
+    chunkOffset: () => 0,
+    chunkLength: () => 16384
+  }]
+
+  const [slow, fast] = [1024, MB].map(speed => {
+    const wire = new Wire('tcpOutgoing')
+    wire.peerChoking = false
+    wire.downloadSpeed = () => speed
+    return wire
+  })
+  t.ok(torrent._request(slow, 0, false))
+  t.ok(Number.isInteger(slow.requests[0].order), 'requests are numbered')
+  t.ok(torrent._request(fast, 0, true), 'the fast peer takes the block')
+  t.ok(slow.requests[0].isReleased, 'the slow request is marked')
+
+  slow._onChoke()
+  t.equal(slow.requests.length, 0)
+  t.notOk(torrent._request(fast, 0, false), 'the block is still reserved')
+  slow.destroy()
+  fast.destroy()
+})

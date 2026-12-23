@@ -3,11 +3,7 @@ const http = require('http')
 const test = require('tape')
 
 const createTorrentServer = require('../../src/renderer/lib/torrent-server')
-const {
-  createFileStream,
-  getFastStartRanges,
-  prioritizeFastStart
-} = require('../../src/renderer/lib/torrent-stream')
+const { createFileStream } = require('../../src/renderer/lib/torrent-stream')
 
 const MB = 1024 * 1024
 const PIECE_LENGTH = 1000
@@ -112,32 +108,6 @@ test('stream: stops waiting when it is closed, or the torrent is', async t => {
   torrent.destroyed = true
   torrent.emit('close')
   t.equal((await promise).length, 0)
-})
-
-test('fast start: start of each video, and the end of formats that need it', t => {
-  const file = (name, length, offset = 0) => ({
-    name,
-    length,
-    offset,
-    _startPiece: Math.floor(offset / MB),
-    _endPiece: Math.floor((offset + length - 1) / MB)
-  })
-  t.deepEqual(getFastStartRanges(file('a.mp4', 100 * MB), MB), [[0, 3], [99, 99]])
-  t.deepEqual(getFastStartRanges(file('a.MKV', 100 * MB, 10.5 * MB), MB), [[10, 14]])
-  t.deepEqual(getFastStartRanges(file('a.mp4', MB), MB), [[0, 0]])
-  t.deepEqual(getFastStartRanges(file('a.txt', 100 * MB), MB), [])
-  t.deepEqual(getFastStartRanges(file('a.mp4', 0), MB), [])
-  t.end()
-})
-
-test('fast start: replaces the earlier ranges', t => {
-  const torrent = createTorrent([])
-  prioritizeFastStart(torrent, torrent.files)
-  prioritizeFastStart(torrent, torrent.files)
-  t.deepEqual(torrent.selections, [[0, 9, 0]])
-  prioritizeFastStart(torrent, [])
-  t.deepEqual(torrent.selections, [])
-  t.end()
 })
 
 test('server: ranges, errors and shutdown', async t => {

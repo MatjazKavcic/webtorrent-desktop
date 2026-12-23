@@ -1,23 +1,16 @@
 /**
- * Reads files from torrents that are still downloading, and decides which pieces to
- * download first so that videos start quickly and don't stall.
+ * Reads files from torrents that are still downloading, and gets the pieces that the
+ * player needs first so that videos don't stall.
  */
 module.exports = {
-  createFileStream,
-  getFastStartRanges,
-  prioritizeFastStart
+  createFileStream
 }
 
-const path = require('path')
 const { Readable } = require('stream')
 
-const mediaExtensions = require('./media-extensions')
 const { cancelOtherRequests, rushPieces } = require('./torrent-rush')
 
 const MB = 1024 * 1024
-
-// How much of the start of each video to download before anything else
-const FAST_START_BYTES = 4 * MB
 
 // How far ahead of the playback position pieces are urgent. Slow peers lose their
 // requests for urgent pieces to faster peers.
@@ -28,13 +21,6 @@ const CHUNK_BYTES = 256 * 1024
 
 // While the player waits for a piece, get that and this much after it as soon as possible
 const RUSH_BYTES = 3 * MB
-
-// These formats often store their index at the end of the file. A video can't start to
-// play without it.
-const INDEX_AT_END_EXTENSIONS = ['.m4v', '.mov', '.mp4']
-
-// Selections made by prioritizeFastStart, for each torrent
-const fastStartRanges = new WeakMap()
 
 // The pieces that the player needs now, for each torrent: a set of { from, to }. It can read
 // several parts of a video at once.
@@ -175,35 +161,4 @@ function getFromStore (torrent, piece, offset, length) {
       else resolve(data)
     })
   })
-}
-
-/**
- * Download the start of the given files first, and the end if a video may need it to
- * start. Replaces what an earlier call prioritized. Call this before selecting the
- * files themselves: WebTorrent downloads selections in the order they were made.
- */
-function prioritizeFastStart (torrent, files) {
-  const previous = fastStartRanges.get(torrent) || []
-  previous.forEach(([from, to]) => torrent._deselect(from, to, true))
-
-  const ranges = files.flatMap(file => getFastStartRanges(file, torrent.pieceLength))
-  ranges.forEach(([from, to]) => torrent._select(from, to, 0, null, true))
-  fastStartRanges.set(torrent, ranges)
-}
-
-// Returns a list of [first piece, last piece]
-function getFastStartRanges (file, pieceLength) {
-  const extension = path.extname(file.name).toLowerCase()
-  if (file.length === 0 || !mediaExtensions.video.includes(extension)) return []
-
-  const firstPiece = file._startPiece
-  const lastPiece = file._endPiece
-  const headBytes = Math.min(FAST_START_BYTES, file.length)
-  const headEnd = Math.floor((file.offset + headBytes - 1) / pieceLength)
-
-  const ranges = [[firstPiece, headEnd]]
-  if (INDEX_AT_END_EXTENSIONS.includes(extension) && lastPiece > headEnd) {
-    ranges.push([lastPiece, lastPiece])
-  }
-  return ranges
 }

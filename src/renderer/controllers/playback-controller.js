@@ -289,6 +289,9 @@ module.exports = class PlaybackController {
         : 'other'
     state.playing.codecChecked = false
 
+    // download this file before the others
+    ipcRenderer.send('wt-watch-file', torrentSummary.infoHash, index)
+
     // pick up where we left off
     let jumpToTime = 0
     if (resume && fileSummary.currentTime) {

@@ -9,11 +9,12 @@ const networkAddress = require('network-address')
 const path = require('path')
 
 const config = require('../config')
+const { setDownloadOrder } = require('./lib/download-order')
 const { TorrentKeyNotFoundError } = require('./lib/errors')
 const createTorrentServer = require('./lib/torrent-server')
 const torrentPoster = require('./lib/torrent-poster')
 const TorrentProgress = require('./lib/torrent-progress')
-const { createFileStream, prioritizeFastStart } = require('./lib/torrent-stream')
+const { createFileStream } = require('./lib/torrent-stream')
 const { loadWebTorrent } = require('./lib/webtorrent-patches')
 
 /**
@@ -53,6 +54,9 @@ let WebTorrent = null
 // WebTorrent-to-HTTP streaming sever
 let server = null
 
+// What the user is watching or listening to: { infoHash, fileIndex }
+let watching = null
+
 const torrentProgress = new TorrentProgress()
 
 window.addEventListener('error', (e) => sendUncaughtError(e.error || e), true)
@@ -84,8 +88,12 @@ async function init () {
     getAudioMetadata(infoHash, index))
   ipcRenderer.on('wt-start-server', (e, infoHash) =>
     startServer(infoHash))
-  ipcRenderer.on('wt-stop-server', () =>
-    stopServer())
+  ipcRenderer.on('wt-stop-server', () => {
+    stopServer()
+    setWatching(null)
+  })
+  ipcRenderer.on('wt-watch-file', (e, infoHash, fileIndex) =>
+    setWatching({ infoHash, fileIndex }))
   ipcRenderer.on('wt-select-files', (e, infoHash, selections) =>
     selectFiles(infoHash, selections))
 
@@ -385,17 +393,34 @@ function selectFiles (torrentOrInfoHash, selections) {
   // Remove default selection (whole torrent)
   torrent.deselect(0, torrent.pieces.length - 1)
 
-  // Add selections (individual files). Don't deselect the other files one by one: files
-  // share pieces, so that would also deselect a piece of the file next to it.
-  const files = torrent.files.filter((file, i) => selections[i])
-  prioritizeFastStart(torrent, files)
-  files.forEach(file => file.select())
-
   if (!torrent.selectedFiles) {
-    torrent.files.forEach(file => file.on('done', () => checkSelectionDone(torrent)))
+    torrent.files.forEach((file, i) => file.on('done', () => {
+      checkSelectionDone(torrent)
+      if (isWatching(torrent, i)) updateDownloadOrder(torrent)
+    }))
   }
-  torrent.selectedFiles = files
+  torrent.selectedFiles = torrent.files.filter((file, i) => selections[i])
+  updateDownloadOrder(torrent)
   checkSelectionDone(torrent)
+}
+
+function setWatching (newWatching) {
+  const previous = watching
+  watching = newWatching
+  client.torrents
+    .filter(({ infoHash }) => infoHash === previous?.infoHash || infoHash === watching?.infoHash)
+    .forEach(updateDownloadOrder)
+}
+
+function isWatching (torrent, fileIndex) {
+  return watching?.infoHash === torrent.infoHash && watching.fileIndex === fileIndex
+}
+
+function updateDownloadOrder (torrent) {
+  // If it isn't ready yet, selectFiles calls this later
+  if (torrent.destroyed || !torrent.selectedFiles) return
+  const watchedFile = torrent.files.find((file, i) => isWatching(torrent, i))
+  setDownloadOrder(torrent, torrent.selectedFiles, watchedFile)
 }
 
 // Gets a WebTorrent handle by infoHash. Unlike client.get() this is synchronous.

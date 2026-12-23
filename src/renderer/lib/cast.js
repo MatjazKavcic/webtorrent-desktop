@@ -17,6 +17,7 @@ const http = require('http')
 
 const config = require('../../config')
 const { CastingError } = require('./errors')
+const getLocalAddress = require('./local-address')
 
 // Lazy load these for a ~300ms improvement in startup time
 let airplayer, chromecasts, dlnacasts
@@ -437,11 +438,21 @@ function selectDevice (index) {
 
   // Start casting
   const player = getPlayer(location)
-  player.device = devices[index]
-  player.open()
+  const device = player.device = devices[index]
+  const server = state.server
+  getLocalAddress(device.host, address => {
+    // Did the user close the player in the meantime?
+    if (state.server !== server || player.device !== device) return
 
-  // Poll the casting device's status every few seconds
-  startStatusInterval()
+    if (address) {
+      server.networkURL = server.networkURL.replace(server.networkAddress, address)
+      server.networkAddress = address
+    }
+    player.open()
+
+    // Poll the casting device's status every few seconds
+    startStatusInterval()
+  })
 
   // Show the Connecting... screen
   state.devices.castMenu = null

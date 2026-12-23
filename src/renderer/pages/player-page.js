@@ -52,7 +52,8 @@ function renderMedia (state) {
   // Unfortunately, play/pause can't be done just by modifying HTML.
   // Instead, grab the DOM node and play/pause it if necessary
   // Get the <video> or <audio> tag
-  const mediaElement = document.querySelector(state.playing.type)
+  // Not the preview, which is the only video on the page right after casting
+  const mediaElement = document.querySelector(`${state.playing.type}:not(#preview)`)
   if (mediaElement !== null) {
     if (navigator.mediaSession.metadata === null && mediaElement.played.length !== 0) {
       navigator.mediaSession.metadata = new MediaMetadata({

@@ -25,6 +25,9 @@ function uninstall () {
 }
 
 function installDarwin () {
+  // A development copy would register the plain Electron app, which can't open links
+  if (!config.IS_PRODUCTION) return
+
   const { app } = require('electron')
 
   // On Mac, only protocols that are listed in `Info.plist` can be set as the

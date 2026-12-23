@@ -21,6 +21,7 @@ function createTorrent (pieces) {
     destroyed: false,
     bitfield: { get: i => present.has(i) },
     selections: [],
+    wires: [],
     urgent: null,
     critical: (from, to) => { torrent.urgent = [from, to] },
     _select: (from, to, priority) => torrent.selections.push([from, to, priority]),
@@ -182,4 +183,61 @@ test('server: ranges, errors and shutdown', async t => {
 
   torrent.emit('close')
   t.notOk(server.listening, 'closes together with the torrent')
+})
+
+// A stand-in for a peer that was asked for one block of each of these pieces
+function createWire (pieces, bytesPerSecond, type = 'tcpOutgoing') {
+  const wire = {
+    type,
+    requests: pieces.map(piece => ({ piece, offset: 0, length: 16384 })),
+    peerPieces: { get: () => true },
+    downloadSpeed: () => bytesPerSecond,
+    cancel: piece => { wire.requests = wire.requests.filter(request => request.piece !== piece) }
+  }
+  return wire
+}
+const getPieces = wire => wire.requests.map(request => request.piece)
+
+test('stream: peers stop sending the previous part when jumping', async t => {
+  const torrent = createTorrent([0])
+  torrent._request = () => false
+  torrent.wires = [createWire([0, 1, 6], 1e6), createWire([2, 7], 1e6), createWire([1], 1e6, 'webSeed')]
+
+  const start = 6 * PIECE_LENGTH - 500
+  const preview = createFileStream(torrent.files[0], { start, end: 8999, background: true })
+  preview.resume()
+  await tick()
+  t.deepEqual(torrent.wires.map(getPieces), [[0, 1, 6], [2, 7], [1]], 'not for previews')
+  preview.destroy()
+
+  const stream = createFileStream(torrent.files[0], { start, end: 8999 })
+  stream.resume()
+  await tick()
+  t.deepEqual(torrent.wires.map(getPieces), [[6], [7], [1]])
+  stream.destroy()
+})
+
+test('stream: asks the fastest peers for the piece that the player needs', async t => {
+  const torrent = createTorrent([])
+  const [slow, fast, medium] = torrent.wires = [
+    createWire([5], 1e3), createWire([], 1e6), createWire([], 6e5)
+  ]
+  let numBlocks = 3 // Of piece 5
+  const cancel = slow.cancel
+  slow.cancel = piece => {
+    cancel(piece)
+    if (piece === 5) numBlocks++
+  }
+  torrent._request = (wire, piece) => {
+    if (piece !== 5 || numBlocks === 0) return false
+    numBlocks--
+    wire.requests.push({ piece, offset: 0, length: 16384 })
+    return true
+  }
+
+  const stream = createFileStream(torrent.files[0], { start: 5 * PIECE_LENGTH - 500, end: 8999 })
+  stream.resume()
+  await tick()
+  t.deepEqual([slow, medium, fast].map(wire => wire.requests.length), [0, 1, 3])
+  stream.destroy()
 })

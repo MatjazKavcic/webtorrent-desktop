@@ -52,6 +52,7 @@ function patchTorrent (proto) {
   // Fail loudly if a new version of WebTorrent changes the code patched below
   if (!/IDLE_CALLBACK\(/.test(proto._update) ||
       typeof proto._updateWireWrapper !== 'function' ||
+      typeof proto._request !== 'function' || // Used in torrent-stream.js
       !/this\._storeCacheSlots/.test(proto._onMetadata) ||
       typeof proto._processParsedTorrent !== 'function' ||
       !/client\.secure/.test(proto._addPeer) ||

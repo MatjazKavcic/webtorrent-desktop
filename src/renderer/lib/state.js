@@ -70,7 +70,7 @@ function getDefaultState () {
      * Mac                  ~/Library/Application Support/WebTorrent/config.json
      * Linux (XDG)          $XDG_CONFIG_HOME/WebTorrent/config.json
      * Linux (Legacy)       ~/.config/WebTorrent/config.json
-     * Windows              %APPDATA%/WebTorrent/config.json
+     * Windows              %LOCALAPPDATA%/WebTorrent Data/config.json
      *
      * Also accessible via `config.CONFIG_PATH`
      */

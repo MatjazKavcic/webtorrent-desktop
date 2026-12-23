@@ -3,29 +3,27 @@ module.exports = moveConfig
 const fs = require('fs')
 const path = require('path')
 
-const CONFIG_FILE = 'config.json'
-const FOLDERS = ['Posters', 'Torrents']
+const NAMES = ['config.json', 'Posters', 'Torrents']
 
 /**
- * Moves the torrent list, settings, posters and torrent files to another folder, unless
- * that folder already has a torrent list. If it fails, everything stays where it was.
+ * Moves the torrent list with its settings, posters and torrent files to a new folder,
+ * unless that folder already has a torrent list. If it fails, they stay where they were.
  */
 function moveConfig (oldPath, newPath) {
-  const oldFile = path.join(oldPath, CONFIG_FILE)
-  const newFile = path.join(newPath, CONFIG_FILE)
-  if (!fs.existsSync(oldFile) || fs.existsSync(newFile)) return
+  const hasConfig = folder => fs.existsSync(path.join(folder, 'config.json'))
+  if (!hasConfig(oldPath) || hasConfig(newPath)) return
 
-  // Copy instead of renaming, since the folders can be on different drives
-  fs.mkdirSync(newPath, { recursive: true })
-  for (const folder of FOLDERS) {
-    const oldFolder = path.join(oldPath, folder)
-    if (fs.existsSync(oldFolder)) fs.cpSync(oldFolder, path.join(newPath, folder), { recursive: true })
+  // Make a complete copy first, so that the new folder never has only some of the files
+  const tempPath = newPath + '.tmp'
+  fs.rmSync(tempPath, { recursive: true, force: true })
+  fs.mkdirSync(tempPath)
+  for (const name of NAMES) {
+    const oldName = path.join(oldPath, name)
+    if (fs.existsSync(oldName)) fs.cpSync(oldName, path.join(tempPath, name), { recursive: true })
   }
-  // The new folder is used as soon as it has this file, so it must come last and be complete
-  fs.copyFileSync(oldFile, newFile + '.tmp')
-  fs.renameSync(newFile + '.tmp', newFile)
+  fs.renameSync(tempPath, newPath)
 
-  for (const name of [CONFIG_FILE, ...FOLDERS]) {
+  for (const name of NAMES) {
     try {
       fs.rmSync(path.join(oldPath, name), { recursive: true, force: true })
     } catch (err) {

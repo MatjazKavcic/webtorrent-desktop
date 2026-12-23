@@ -129,11 +129,9 @@ function getConfigPath () {
 function getNewConfigPath () {
   if (IS_PORTABLE) {
     return PORTABLE_PATH
-  } else if (process.platform === 'win32') {
-    const appData = process.env.APPDATA || path.join(require('os').homedir(), 'AppData', 'Roaming')
-    return path.join(appData, APP_NAME)
   } else {
-    return path.dirname(appConfig.filePath)
+    // Next to the old folder, and not in %APPDATA%, which several computers can share
+    return path.dirname(appConfig.filePath) + (OLD_CONFIG_PATH ? ' Data' : '')
   }
 }
 

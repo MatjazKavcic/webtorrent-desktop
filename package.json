@@ -41,6 +41,7 @@
     "languagedetect": "2.0.0",
     "location-history": "1.1.2",
     "material-ui": "0.20.2",
+    "mime": "^4.1.2",
     "music-metadata": "13.6.5",
     "network-address": "1.1.2",
     "parse-torrent": "11.0.24",

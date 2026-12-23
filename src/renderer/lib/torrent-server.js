@@ -9,6 +9,7 @@
 module.exports = createTorrentServer
 
 const http = require('http')
+const mime = require('mime').default
 const { pipeline } = require('stream')
 
 const { createFileStream } = require('./torrent-stream')
@@ -63,7 +64,8 @@ function createTorrentServer (torrent, opts = {}) {
 
 function serveFile (req, res, file, background) {
   res.setHeader('Accept-Ranges', 'bytes')
-  res.setHeader('Content-Type', file.type)
+  // Not `file.type`: WebTorrent doesn't know many video formats, such as .mkv
+  res.setHeader('Content-Type', mime.getType(file.name) || 'application/octet-stream')
   res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeRFC5987(file.name)}`)
 
   // Support DLNA streaming

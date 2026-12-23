@@ -241,3 +241,18 @@ test('stream: asks the fastest peers for the piece that the player needs', async
   t.deepEqual([slow, medium, fast].map(wire => wire.requests.length), [0, 1, 3])
   stream.destroy()
 })
+
+test('stream: keeps slow requests if no other peer can take them', async t => {
+  const torrent = createTorrent([])
+  const slow = createWire([5], 1e3)
+  const busy = createWire([6, 7, 8], 1e4) // As many as WebTorrent requests at this speed
+  torrent.wires = [slow, busy]
+  torrent._request = () => false // All blocks have been requested
+  slow.cancel = () => t.fail('nothing to gain')
+
+  const stream = createFileStream(torrent.files[0], { start: 5 * PIECE_LENGTH - 500, end: 8999 })
+  stream.resume()
+  await tick()
+  t.deepEqual([getPieces(slow), getPieces(busy)], [[5], [6, 7, 8]])
+  stream.destroy()
+})

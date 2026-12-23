@@ -43,6 +43,7 @@ async function loadWebTorrent () {
   patchTorrent(Torrent.prototype)
   patchWebSeeds(WebConn.prototype)
   patchEncryption(Wire)
+  patchRequests(Wire.prototype)
   return WebTorrent
 }
 
@@ -52,7 +53,8 @@ function patchTorrent (proto) {
   // Fail loudly if a new version of WebTorrent changes the code patched below
   if (!/IDLE_CALLBACK\(/.test(proto._update) ||
       typeof proto._updateWireWrapper !== 'function' ||
-      typeof proto._request !== 'function' || // Used in torrent-stream.js
+      typeof proto._request !== 'function' || // Used in torrent-rush.js
+      !/emit\('hotswap', minWire/.test(proto._hotswap) ||
       !/this\._storeCacheSlots/.test(proto._onMetadata) ||
       typeof proto._processParsedTorrent !== 'function' ||
       !/client\.secure/.test(proto._addPeer) ||
@@ -118,6 +120,21 @@ function patchTorrent (proto) {
       return newPeer
     } finally {
       if (client) client.secure = secure
+    }
+  }
+
+  // WebTorrent can give the blocks that a slow peer was asked for to another peer, without
+  // cancelling the requests. Mark those, see torrent-rush.js.
+  const hotswap = proto._hotswap
+  proto._hotswap = function (wire, index) {
+    const onHotswap = slowWire => slowWire.requests.forEach(request => {
+      if (request.piece === index) request.isReleased = true
+    })
+    this.once('hotswap', onHotswap)
+    try {
+      return hotswap.call(this, wire, index)
+    } finally {
+      this.removeListener('hotswap', onHotswap)
     }
   }
 
@@ -211,6 +228,26 @@ function patchEncryption (Wire) {
       return this._dh
     }
   })
+}
+
+// The list of requests of a peer isn't in order, since removing one moves the last one to
+// its place. Number them, see torrent-rush.js.
+function patchRequests (proto) {
+  if (proto._isPatched) return
+  if (!/this\.requests\.push/.test(proto.request)) {
+    throw new Error('webtorrent-patches.js does not match the installed version of bittorrent-protocol')
+  }
+
+  proto._isPatched = true
+
+  let order = 0
+  const request = proto.request
+  proto.request = function (...args) {
+    const { length } = this.requests
+    request.apply(this, args)
+    // It isn't added if the peer doesn't accept requests
+    if (this.requests.length > length) this.requests[length].order = order++
+  }
 }
 
 function canUseUtp (torrent, addr) {

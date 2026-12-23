@@ -278,6 +278,15 @@ test('stream: keeps slow requests if no other peer can take them', async t => {
   await tick()
   t.deepEqual([getPieces(slow), getPieces(busy)], [[5], [6, 7, 8]])
   stream.destroy()
+
+  const stalled = createWire([6, 7], 0)
+  torrent.wires = [createWire([5, 5, 5, 5, 5, 5, 5], 0), stalled]
+  torrent.wires[0].cancel = slow.cancel
+  const stream2 = createFileStream(torrent.files[0], { start: 5 * PIECE_LENGTH - 500, end: 8999 })
+  stream2.resume()
+  await tick()
+  t.deepEqual(getPieces(stalled), [6, 7], 'nor if they all stalled')
+  stream2.destroy()
 })
 
 test('stream: peers switch when the player gets to the first missing piece', async t => {

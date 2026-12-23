@@ -64,10 +64,11 @@ function rushPieces (torrent, firstPiece, lastPiece) {
 }
 
 function createPeer (wire, firstPiece, lastPiece) {
-  const blocksPerSecond = Math.max(wire.downloadSpeed(), 1) / BLOCK_BYTES
+  const speed = wire.downloadSpeed()
+  const blocksPerSecond = Math.max(speed, 1) / BLOCK_BYTES
   const { reqq } = wire.peerExtendedHandshake || {}
   const maxRequests = Math.min(
-    2 + Math.ceil(MAX_QUEUE_SECONDS * blocksPerSecond),
+    2 + Math.ceil(MAX_QUEUE_SECONDS * speed / BLOCK_BYTES), // The same as in WebTorrent
     reqq > 0 ? reqq : Infinity
   )
 

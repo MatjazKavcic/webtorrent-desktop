@@ -125,11 +125,12 @@ function patchTorrent (proto) {
 
   // WebTorrent can give the blocks that a slow peer was asked for to another peer, without
   // cancelling the requests. Mark those, see torrent-rush.js. If they fail later, WebTorrent
-  // would make the blocks available once more, and download them twice.
+  // would make the blocks available once more, and download them twice. Not for web seeds:
+  // only the first block of their requests is available, and the others must be when they fail.
   const hotswap = proto._hotswap
   proto._hotswap = function (wire, index) {
     const onHotswap = slowWire => slowWire.requests.forEach(request => {
-      if (request.piece !== index || request.isReleased) return
+      if (slowWire.type === 'webSeed' || request.piece !== index || request.isReleased) return
       const { callback } = request
       request.isReleased = true
       request.callback = (err, chunk) => {

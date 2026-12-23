@@ -45,7 +45,7 @@ function isInstalled (root) {
   const pkg = readJSON(root, 'package.json')
   const needed = readJSON(root, 'package-lock.json')?.packages
   // npm writes this whenever it installs something
-  const installed = readJSON(root, 'node_modules/.package-lock.json')?.packages
+  const installed = readInstalled(root)
   if (!needed || !installed) return false
 
   // Was package.json changed by hand?
@@ -54,12 +54,15 @@ function isInstalled (root) {
   })
   if (!isLocked) return false
 
-  const hasPackages = Object.entries(needed).every(([location, { version, resolved, link, optional }]) => {
+  // Packages of another version of the app can hide the right ones
+  if (Object.keys(installed).some(location => !needed[location])) return false
+
+  const hasPackages = Object.entries(needed).every(([location, { optional, ...expected }]) => {
     if (!location.startsWith('node_modules/')) return true
     const found = installed[location]
     // Optional packages are missing when they don't support this platform
     if (!found) return Boolean(optional)
-    return found.version === version && found.resolved === resolved && found.link === link &&
+    return ['version', 'resolved', 'integrity', 'link'].every(key => found[key] === expected[key]) &&
       fs.existsSync(path.join(root, location, 'package.json'))
   })
   if (!hasPackages) return false
@@ -67,6 +70,14 @@ function isInstalled (root) {
   // The Electron binary is downloaded separately. path.txt exists when that is done.
   return fs.existsSync(path.join(root, 'node_modules/electron/path.txt')) &&
     readFile(root, TARGET_FILE) === getTarget(root)
+}
+
+function readInstalled (root) {
+  try {
+    return readJSON(root, 'node_modules/.package-lock.json')?.packages
+  } catch (err) {
+    return null // An interrupted install can leave a damaged file. npm can handle that.
+  }
 }
 
 // The things that npm doesn't record

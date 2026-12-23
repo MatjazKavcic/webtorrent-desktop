@@ -57,6 +57,12 @@ test('check-deps: finds missing and outdated packages', t => {
   t.notOk(isInstalled(root), 'another Git revision with the same version')
   saveInstalled({ 'node_modules/vendored': { version: '1.0.0', resolved: 'https://registry' } })
   t.notOk(isInstalled(root), 'the original instead of the vendored package')
+  saveInstalled({ 'node_modules/webtorrent': { version: '3.0.21', integrity: 'other' } })
+  t.notOk(isInstalled(root), 'other contents with the same version')
+  saveInstalled({ 'node_modules/webtorrent/node_modules/debug': { version: '1.0.0' } })
+  t.notOk(isInstalled(root), 'an extra package')
+  write('node_modules/.package-lock.json', '{"pack')
+  t.notOk(isInstalled(root), 'damaged file')
   saveInstalled()
 
   fs.rmSync(path.join(root, 'node_modules/webtorrent'), { recursive: true })

@@ -18,6 +18,7 @@ const http = require('http')
 const config = require('../../config')
 const { CastingError } = require('./errors')
 const getLocalAddress = require('./local-address')
+const multicast = require('./multicast')
 
 // Lazy load these for a ~300ms improvement in startup time
 let airplayer, chromecasts, dlnacasts
@@ -44,6 +45,8 @@ function init (appState, callback) {
     state.devices.dlna = testPlayer('dlna')
     return
   }
+
+  multicast.init()
 
   // Load modules, scan the network for devices
   airplayer = require('airplayer')()

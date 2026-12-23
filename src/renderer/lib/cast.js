@@ -441,7 +441,13 @@ function toggleMenu (location) {
 
 function selectDevice (index) {
   const { location, devices } = state.devices.castMenu
-  if (!state.server) throw new CastingError('Please wait until the video has loaded')
+  if (!state.server) {
+    state.errors.push({
+      time: new Date().getTime(),
+      message: 'Please wait until the video has loaded'
+    })
+    return update()
+  }
 
   // Start casting
   const player = getPlayer(location)
@@ -476,6 +482,7 @@ function stop () {
   const player = getPlayer()
   if (player) {
     player.stop(() => {
+      if (currentAttempt) return // The user has already started casting again
       player.device = null
       stoppedCasting()
     })

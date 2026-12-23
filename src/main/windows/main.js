@@ -124,7 +124,8 @@ function hide () {
 }
 
 function send (...args) {
-  if (!main.win) return
+  // Other processes can still send messages while the app quits
+  if (!main.win || main.win.isDestroyed()) return
   main.win.send(...args)
 }
 

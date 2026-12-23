@@ -22,7 +22,7 @@ const CHUNK_BYTES = 256 * 1024
 // While the player waits for a piece, get that and this much after it as soon as possible
 const RUSH_BYTES = 3 * MB
 
-// The pieces that the player needs now, for each torrent: a set of { from, to }. It can read
+// The pieces that the player needs now, for each torrent: a set of { file, from, to }. It can read
 // several parts of a video at once.
 const playerRanges = new WeakMap()
 
@@ -65,7 +65,7 @@ async function * readFile (file, start, end, background, signal) {
   const numAhead = Math.ceil(URGENT_BYTES / pieceLength)
   const numRush = Math.floor(RUSH_BYTES / pieceLength)
 
-  const playerRange = { from: firstPiece, to: Math.min(firstPiece + numAhead, lastPiece) }
+  const playerRange = { file, from: firstPiece, to: Math.min(firstPiece + numAhead, lastPiece) }
   let hasSwitched = false
 
   let urgentEnd = firstPiece - 1 // Last piece that was checked for urgency
@@ -80,10 +80,10 @@ async function * readFile (file, start, end, background, signal) {
   }
 
   let selection = null
-  const select = (from, to) => {
+  const select = (from, to, priority = 1) => {
     deselect()
     selection = [from, to]
-    torrent._select(from, to, 1, null, true)
+    torrent._select(from, to, priority, null, true)
   }
   const deselect = () => {
     if (selection && !torrent.destroyed) torrent._deselect(...selection, true)
@@ -103,7 +103,11 @@ async function * readFile (file, start, end, background, signal) {
       playerRange.from = piece
       playerRange.to = Math.min(piece + numAhead, lastPiece)
       const isMissing = !torrent.bitfield.get(piece)
-      if (background && isMissing) select(piece, piece)
+      if (background && isMissing) {
+        // The poster of another video can wait while the user is watching this one
+        const isOtherPlaying = [...playerRanges.get(torrent) || []].some(range => range.file !== file)
+        select(piece, piece, isOtherPlaying ? 0 : 1)
+      }
       if (!background) markUrgent(piece)
       if (isMissing) {
         // Only at the first missing piece. After that, peers know what the player needs.

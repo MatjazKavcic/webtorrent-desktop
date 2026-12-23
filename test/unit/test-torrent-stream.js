@@ -274,3 +274,24 @@ test('stream: peers switch when the player gets to the first missing piece', asy
   t.deepEqual(torrent.wires.map(getPieces), [[8], [0]], 'except those that have nothing it needs')
   stream.destroy()
 })
+
+test('stream: posters of other videos wait for the player', async t => {
+  const torrent = createTorrent([])
+  const [file] = torrent.files
+  const other = { ...file, name: 'b.mp4' }
+  const read = (file, background) => {
+    const stream = createFileStream(file, { start: 0, end: 8999, background })
+    stream.resume()
+    return stream
+  }
+  const poster = read(other, true)
+  await tick()
+  t.deepEqual(torrent.selections, [[0, 0, 1]], 'nothing is playing')
+  poster.destroy()
+  await tick()
+
+  const streams = [read(file, false), read(other, true), read(file, true)]
+  await tick()
+  t.deepEqual(torrent.selections, [[0, 9, 1], [0, 0, 0], [0, 0, 1]])
+  streams.forEach(stream => stream.destroy())
+})

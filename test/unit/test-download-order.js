@@ -44,14 +44,16 @@ test('download order: videos first, other files last', t => {
   const songs = [file('1.mp3', 5 * MB), file('cover.jpg', 5 * MB, 5 * MB), file('2.mp3', 5 * MB, 10 * MB)]
   t.deepEqual(getDownloadRanges(songs, null, MB), [[0, 14]], 'listed order without videos')
   t.deepEqual(getDownloadRanges([], null, MB), [])
+  t.deepEqual(getDownloadRanges(FILES.map(file => ({ ...file, done: true })), null, MB), [], 'complete')
   t.end()
 })
 
 test('download order: only the file that is being watched', t => {
   t.deepEqual(getDownloadRanges(FILES, EPISODE_2, MB), [[201, 301]])
   t.deepEqual(getDownloadRanges([EPISODE_1], EPISODE_2, MB), [], 'not selected')
-  t.deepEqual(getDownloadRanges(FILES, { ...EPISODE_2, done: true }, MB),
-    getDownloadRanges(FILES, null, MB), 'all files when it is complete')
+  const done = { ...EPISODE_2, done: true }
+  t.deepEqual(getDownloadRanges([EPISODE_1, done, EPISODE_3], done, MB),
+    getDownloadRanges([EPISODE_1, EPISODE_3], null, MB), 'the others when it is complete')
   t.end()
 })
 

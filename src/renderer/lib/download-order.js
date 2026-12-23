@@ -50,7 +50,7 @@ function getDownloadRanges (files, watchedFile, pieceLength) {
     // If it isn't one of the files to download, the player still gets what it needs
     files = files.filter(file => file === watchedFile)
   }
-  files = files.filter(file => file.length > 0)
+  files = files.filter(file => file.length > 0 && !file.done)
 
   const videos = files.filter(isVideo)
   const others = files.filter(file => !isVideo(file))

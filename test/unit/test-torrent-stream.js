@@ -215,6 +215,29 @@ test('stream: peers stop sending the previous part when jumping', async t => {
   await tick()
   t.deepEqual(torrent.wires.map(getPieces), [[6], [7], [1]])
   stream.destroy()
+  await tick()
+
+  // Two parts at once, until the player stops reading the first one
+  torrent.pieceLength = 16 * MB // So that only one more piece is needed in advance
+  torrent.files[0].offset = 0
+  torrent.files[0].length = 160 * MB
+  const read = piece => {
+    const stream = createFileStream(torrent.files[0], { start: piece * 16 * MB, end: 160 * MB - 1 })
+    stream.resume()
+    return stream
+  }
+  torrent.wires = [createWire([1, 2, 3, 7, 8, 9], 1e6)]
+  const first = read(2)
+  await tick()
+  t.deepEqual(torrent.wires.map(getPieces), [[2, 3]])
+  torrent.wires = [createWire([1, 2, 3, 7, 8, 9], 1e6)]
+  const second = read(7)
+  await tick()
+  t.deepEqual(torrent.wires.map(getPieces), [[2, 3, 7, 8]])
+  first.destroy()
+  await tick()
+  t.deepEqual(torrent.wires.map(getPieces), [[7, 8]])
+  second.destroy()
 })
 
 test('stream: asks the fastest peers for the piece that the player needs', async t => {

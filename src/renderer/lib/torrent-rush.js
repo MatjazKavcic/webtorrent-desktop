@@ -19,11 +19,12 @@ const MAX_QUEUE_SECONDS = 1
 // Peers send what they were asked for in order, which can take seconds. So when the viewer
 // jumps to another position, cancel everything that isn't needed there. Otherwise, all peers
 // would first finish the previous part of the video.
-function cancelOtherRequests (torrent, firstPiece, lastPiece) {
+// `ranges` has the pieces to keep: a list of { from, to }.
+function cancelOtherRequests (torrent, ranges) {
   for (const wire of torrent.wires) {
     if (wire.type === 'webSeed') continue // Can't cancel its requests
     wire.requests
-      .filter(({ piece }) => piece < firstPiece || piece > lastPiece)
+      .filter(({ piece }) => !ranges.some(({ from, to }) => piece >= from && piece <= to))
       .forEach(request => cancelRequest(wire, request))
   }
 }
@@ -39,10 +40,11 @@ function rushPieces (torrent, firstPiece, lastPiece) {
     if (torrent.destroyed) return
     const peers = torrent.wires
       .filter(wire => wire.type !== 'webSeed' && !wire.destroyed && !wire.peerChoking)
-      .map(createPeer)
+      .map(wire => createPeer(wire, firstPiece, lastPiece))
     for (let piece = firstPiece; piece <= lastPiece; piece++) {
       if (torrent.bitfield.get(piece)) continue
-      const peersWithPiece = peers.filter(({ wire }) => wire.peerPieces.get(piece))
+      const peersWithPiece = peers.filter(({ wire, releasedPieces }) =>
+        wire.peerPieces.get(piece) && !releasedPieces.has(piece))
       requestFreeBlocks(torrent, piece, peersWithPiece)
       replaceSlowRequests(torrent, piece, peersWithPiece)
     }
@@ -52,14 +54,28 @@ function rushPieces (torrent, firstPiece, lastPiece) {
   return () => clearInterval(interval)
 }
 
-function createPeer (wire) {
+function createPeer (wire, firstPiece, lastPiece) {
   const blocksPerSecond = Math.max(wire.downloadSpeed(), 1) / BLOCK_BYTES
   const { reqq } = wire.peerExtendedHandshake || {}
   const maxRequests = Math.min(
     2 + Math.ceil(MAX_QUEUE_SECONDS * blocksPerSecond),
     reqq > 0 ? reqq : Infinity
   )
-  return { wire, blocksPerSecond, maxRequests }
+
+  // What this peer was already asked for, by piece
+  const requests = new Map()
+  // Pieces that it may still send blocks of, although other peers can be asked for them too.
+  // Don't ask this peer for the same blocks again.
+  const releasedPieces = new Set()
+  const sorted = [...wire.requests].sort((a, b) => a.order - b.order)
+  sorted.forEach((request, i) => {
+    const { piece } = request
+    if (piece < firstPiece || piece > lastPiece) return
+    if (request.isReleased) return releasedPieces.add(piece)
+    if (!requests.has(piece)) requests.set(piece, [])
+    requests.get(piece).push({ request, seconds: (i + 1) / blocksPerSecond })
+  })
+  return { wire, blocksPerSecond, maxRequests, requests, releasedPieces }
 }
 
 function requestFreeBlocks (torrent, piece, peers) {
@@ -71,10 +87,9 @@ function requestFreeBlocks (torrent, piece, peers) {
 }
 
 function replaceSlowRequests (torrent, piece, peers) {
-  const requests = peers.flatMap(peer => [...peer.wire.requests]
-    .sort((a, b) => a.order - b.order)
-    .map((request, i) => ({ peer, request, seconds: (i + 1) / peer.blocksPerSecond }))
-    .filter(({ request }) => request.piece === piece && !request.isReleased))
+  if (!getSoonest(peers)) return
+  const requests = peers.flatMap(peer =>
+    (peer.requests.get(piece) || []).map(({ request, seconds }) => ({ peer, request, seconds })))
   requests.sort((a, b) => b.seconds - a.seconds)
 
   for (const { peer, request, seconds } of requests) {

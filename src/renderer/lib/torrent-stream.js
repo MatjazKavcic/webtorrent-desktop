@@ -36,6 +36,10 @@ const INDEX_AT_END_EXTENSIONS = ['.m4v', '.mov', '.mp4']
 // Selections made by prioritizeFastStart, for each torrent
 const fastStartRanges = new WeakMap()
 
+// The pieces that the player needs now, for each torrent: a set of { from, to }. It can read
+// several parts of a video at once.
+const playerRanges = new WeakMap()
+
 /**
  * Create a stream of (part of) a file. Pieces that are missing are downloaded first.
  *
@@ -75,6 +79,8 @@ async function * readFile (file, start, end, background, signal) {
   const numAhead = Math.ceil(URGENT_BYTES / pieceLength)
   const numRush = Math.floor(RUSH_BYTES / pieceLength)
 
+  const playerRange = { from: firstPiece, to: firstPiece + numAhead }
+
   let urgentEnd = firstPiece - 1 // Last piece that was checked for urgency
   const markUrgent = piece => {
     const from = Math.max(piece, urgentEnd + 1)
@@ -99,15 +105,17 @@ async function * readFile (file, start, end, background, signal) {
 
   try {
     if (!background) {
-      if (!torrent.bitfield.get(firstPiece)) {
-        cancelOtherRequests(torrent, firstPiece, firstPiece + numAhead)
-      }
+      if (!playerRanges.has(torrent)) playerRanges.set(torrent, new Set())
+      playerRanges.get(torrent).add(playerRange)
+      switchToPlayerRanges(torrent)
       select(firstPiece, lastPiece)
     }
 
     for (let piece = firstPiece; piece <= lastPiece; piece++) {
       if (signal.aborted || torrent.destroyed) return
 
+      playerRange.from = piece
+      playerRange.to = piece + numAhead
       const isMissing = !torrent.bitfield.get(piece)
       if (background && isMissing) select(piece, piece)
       if (!background) markUrgent(piece)
@@ -128,7 +136,16 @@ async function * readFile (file, start, end, background, signal) {
     }
   } finally {
     deselect()
+    // The player can ask for the new position before it stops reading the previous one
+    if (playerRanges.get(torrent)?.delete(playerRange)) switchToPlayerRanges(torrent)
   }
+}
+
+// If the player has to wait for a piece, only download what it needs
+function switchToPlayerRanges (torrent) {
+  if (torrent.destroyed) return
+  const ranges = [...playerRanges.get(torrent)]
+  if (ranges.some(({ from }) => !torrent.bitfield.get(from))) cancelOtherRequests(torrent, ranges)
 }
 
 // Returns a promise for true when the piece is there, or false if it's never coming

@@ -133,7 +133,7 @@
     "gh-release": "gh-release",
     "install-codec-pack": "node ./bin/install-codec-pack.js",
     "install-system-deps": "brew install fakeroot dpkg rpm",
-    "postinstall": "node ./bin/fix-electron-install.js && node ./bin/install-codec-pack.js && node ./bin/check-deps.js --save-arch",
+    "postinstall": "node ./bin/fix-electron-install.js && node ./bin/install-codec-pack.js && node ./bin/check-deps.js --save-target",
     "open-config": "node ./bin/open-config.js",
     "package": "node ./bin/package.js",
     "prestart": "node ./bin/check-deps.js",

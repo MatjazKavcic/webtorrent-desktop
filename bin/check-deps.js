@@ -15,12 +15,12 @@ const getTargetArch = require('./target-arch')
 
 const ROOT = path.join(__dirname, '..')
 
-// The CPU that the Electron binary is for. npm deletes this when it replaces Electron.
-const ARCH_FILE = 'node_modules/electron/.installed-arch'
+// What the packages were installed for. npm deletes this when it replaces Electron.
+const TARGET_FILE = 'node_modules/electron/.installed-for'
 
 if (require.main === module) main()
 
-module.exports = { isInstalled, isSupportedNode }
+module.exports = { getTarget, isInstalled, isSupportedNode }
 
 function main () {
   const { engines } = readJSON(ROOT, 'package.json')
@@ -29,37 +29,50 @@ function main () {
     process.exit(1)
   }
 
-  const arch = getTargetArch()
-  if (process.argv.includes('--save-arch')) {
-    fs.writeFileSync(path.join(ROOT, ARCH_FILE), arch)
-  } else if (!isInstalled(ROOT, arch)) {
+  if (process.argv.includes('--save-target')) {
+    fs.writeFileSync(path.join(ROOT, TARGET_FILE), getTarget(ROOT))
+  } else if (!isInstalled(ROOT)) {
     console.log('Dependencies are missing or outdated. Installing them...')
-    execSync('npm install', { cwd: ROOT, stdio: 'inherit' })
+    try {
+      execSync('npm install', { cwd: ROOT, stdio: 'inherit' })
+    } catch (err) {
+      process.exit(1) // npm has already printed what went wrong
+    }
   }
 }
 
-function isInstalled (root, arch) {
+function isInstalled (root) {
   const pkg = readJSON(root, 'package.json')
-  const { packages } = readJSON(root, 'package-lock.json')
+  const needed = readJSON(root, 'package-lock.json')?.packages
+  // npm writes this whenever it installs something
+  const installed = readJSON(root, 'node_modules/.package-lock.json')?.packages
+  if (!needed || !installed) return false
 
   // Was package.json changed by hand?
   const isLocked = ['dependencies', 'devDependencies', 'optionalDependencies'].every(type => {
-    return isSame(pkg[type], packages[''][type])
+    return isSame(pkg[type], needed[''][type])
   })
   if (!isLocked) return false
 
-  const hasPackages = Object.entries(packages).every(([location, { version, link, optional }]) => {
+  const hasPackages = Object.entries(needed).every(([location, { version, resolved, link, optional }]) => {
     if (!location.startsWith('node_modules/')) return true
-    const installed = readJSON(root, `${location}/package.json`)
+    const found = installed[location]
     // Optional packages are missing when they don't support this platform
-    if (!installed) return Boolean(optional)
-    return link || installed.version === version
+    if (!found) return Boolean(optional)
+    return found.version === version && found.resolved === resolved && found.link === link &&
+      fs.existsSync(path.join(root, location, 'package.json'))
   })
   if (!hasPackages) return false
 
   // The Electron binary is downloaded separately. path.txt exists when that is done.
   return fs.existsSync(path.join(root, 'node_modules/electron/path.txt')) &&
-    readFile(root, ARCH_FILE) === arch
+    readFile(root, TARGET_FILE) === getTarget(root)
+}
+
+// The things that npm doesn't record
+function getTarget (root) {
+  const { overrides } = readJSON(root, 'package.json')
+  return JSON.stringify({ platform: process.platform, arch: getTargetArch(), overrides })
 }
 
 function isSame (a = {}, b = {}) {

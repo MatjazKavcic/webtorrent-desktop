@@ -32,6 +32,9 @@ let update
 // setInterval() for updating cast status
 let statusInterval = null
 
+// Changes whenever the user starts or stops casting
+let currentAttempt = null
+
 // Start looking for cast devices on the local network
 function init (appState, callback) {
   state = appState
@@ -438,19 +441,22 @@ function toggleMenu (location) {
 
 function selectDevice (index) {
   const { location, devices } = state.devices.castMenu
+  if (!state.server) throw new CastingError('Please wait until the video has loaded')
 
   // Start casting
   const player = getPlayer(location)
-  const device = player.device = devices[index]
   const server = state.server
-  getLocalAddress(device.host, address => {
-    // Did the user close the player in the meantime?
-    if (state.server !== server || player.device !== device) return
+  const attempt = currentAttempt = {}
+  player.device = devices[index]
+  getLocalAddress(player.device.host, address => {
+    // Did the user stop casting or close the player in the meantime?
+    if (currentAttempt !== attempt || state.server !== server) return
 
-    if (address) {
-      server.networkURL = server.networkURL.replace(server.networkAddress, address)
-      server.networkAddress = address
-    }
+    // Another device may be in another network, so keep the original address
+    if (!server.defaultAddress) server.defaultAddress = server.networkAddress
+    const newAddress = address || server.defaultAddress
+    server.networkURL = server.networkURL.replace(server.networkAddress, newAddress)
+    server.networkAddress = newAddress
     player.open()
 
     // Poll the casting device's status every few seconds
@@ -466,6 +472,7 @@ function selectDevice (index) {
 
 // Stops casting, move video back to local screen
 function stop () {
+  currentAttempt = null
   const player = getPlayer()
   if (player) {
     player.stop(() => {

@@ -11,10 +11,16 @@ const dgram = require('dgram')
  */
 function getLocalAddress (host, cb) {
   const socket = dgram.createSocket('udp4')
+  // Depending on what fails, this gets an event or an error in the callback
+  socket.once('error', () => done(null))
   // This sends nothing. It only makes the system choose the network to use.
-  socket.connect(9, host, err => {
-    const address = err ? null : socket.address().address
+  socket.connect(9, host, err => done(err ? null : socket.address().address))
+
+  let isDone = false
+  function done (address) {
+    if (isDone) return
+    isDone = true
     socket.close()
     cb(address)
-  })
+  }
 }

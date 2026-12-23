@@ -117,9 +117,12 @@ module.exports = {
 function getConfigPath () {
   if (!configPath) {
     const fs = require('fs')
-    const hasConfig = folder => fs.existsSync(path.join(folder, 'config.json'))
+    // Unlike `existsSync`, this throws if the file exists but can't be accessed. Otherwise,
+    // the app would start with a new torrent list.
+    const hasConfig = folder =>
+      fs.statSync(path.join(folder, 'config.json'), { throwIfNoEntry: false })
     const newPath = getNewConfigPath()
-    // Keep using the old folder if moving the files failed
+    // Keep using the old folder if the files haven't been moved
     const useOldPath = OLD_CONFIG_PATH && !hasConfig(newPath) && hasConfig(OLD_CONFIG_PATH)
     configPath = useOldPath ? OLD_CONFIG_PATH : newPath
   }

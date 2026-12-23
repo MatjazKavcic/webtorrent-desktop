@@ -10,20 +10,17 @@ const NAMES = ['config.json', 'Posters', 'Torrents']
  * unless that folder already has a torrent list. If it fails, they stay where they were.
  */
 function moveConfig (oldPath, newPath) {
-  const hasConfig = folder => fs.existsSync(path.join(folder, 'config.json'))
-  if (!hasConfig(oldPath) || hasConfig(newPath)) return
+  // Unlike `existsSync`, this throws if a file exists but can't be accessed
+  const exists = (...names) => fs.statSync(path.join(...names), { throwIfNoEntry: false })
+  if (!exists(oldPath, 'config.json') || exists(newPath, 'config.json')) return
+  if (exists(newPath)) throw new Error(`${newPath} already exists`)
 
   // Make a complete copy first, so that the new folder never has only some of the files
   const tempPath = fs.mkdtempSync(newPath + '.tmp-')
   const copied = []
   try {
     for (const name of NAMES) {
-      try {
-        fs.statSync(path.join(oldPath, name))
-      } catch (err) {
-        if (err.code === 'ENOENT') continue
-        throw err
-      }
+      if (!exists(oldPath, name)) continue
       fs.cpSync(path.join(oldPath, name), path.join(tempPath, name), { recursive: true })
       copied.push(name)
     }

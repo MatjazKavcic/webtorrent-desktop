@@ -54,7 +54,8 @@ if (!shouldQuit && !config.IS_PORTABLE) {
 if (shouldQuit) {
   app.quit()
 } else {
-  if (config.OLD_CONFIG_PATH) {
+  // Not during development, since an older installed version may still need the old folder
+  if (config.OLD_CONFIG_PATH && config.IS_PRODUCTION) {
     try {
       require('./move-config')(config.OLD_CONFIG_PATH, config.NEW_CONFIG_PATH)
     } catch (err) {

@@ -125,8 +125,7 @@ function startTorrenting (torrentKey, torrentID, path, fileModtimes, selections)
 
   const torrent = client.add(torrentID, {
     path,
-    // Earlier versions of the app also saved these for torrents with incomplete files
-    fileModtimes: selections && selections.includes(false) ? undefined : fileModtimes
+    fileModtimes
   })
   torrent.key = torrentKey
 

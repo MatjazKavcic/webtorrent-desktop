@@ -86,7 +86,8 @@ function patchTorrent (proto) {
     // WebTorrent leaves out characters that Windows doesn't allow when it writes a file,
     // but doesn't change `file.path`. The app needs the real path to find the file.
     if (process.platform === 'win32' && this.files) {
-      this._originalPaths = this.files.map(file => file.path)
+      // This runs twice for .torrent files, so don't overwrite the original paths
+      if (!this._originalPaths) this._originalPaths = this.files.map(file => file.path)
       const paths = getWindowsPaths(this._originalPaths)
       this.files.forEach((file, i) => { file.path = paths[i] })
     }
@@ -148,24 +149,30 @@ function patchWebSeeds (proto) {
   const httpRequest = proto.httpRequest
   proto.httpRequest = function (...args) {
     const torrent = this._torrent
+    if (!torrent._webSeedInfo) torrent._webSeedInfo = getWebSeedInfo(torrent)
     // It reads everything it needs from the torrent before it returns
-    this._torrent = {
-      path: torrent.path,
-      pieceLength: torrent.pieceLength,
-      files: torrent.files.map(({ offset, length, path: filePath }, i) => ({
-        offset,
-        length,
-        path: (torrent._originalPaths?.[i] ?? filePath)
-          .split(path.sep)
-          .map(encodeURIComponent)
-          .join('/')
-      }))
-    }
+    this._torrent = torrent._webSeedInfo
     try {
       return httpRequest.apply(this, args)
     } finally {
       this._torrent = torrent
     }
+  }
+}
+
+// The properties of a torrent that web seeds need, with escaped paths
+function getWebSeedInfo (torrent) {
+  return {
+    path: torrent.path,
+    pieceLength: torrent.pieceLength,
+    files: torrent.files.map(({ offset, length, path: filePath }, i) => ({
+      offset,
+      length,
+      path: (torrent._originalPaths?.[i] ?? filePath)
+        .split(path.sep)
+        .map(encodeURIComponent)
+        .join('/')
+    }))
   }
 }
 

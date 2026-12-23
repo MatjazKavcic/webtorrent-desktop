@@ -135,7 +135,7 @@ module.exports = class TorrentListController {
         s.torrentKey,
         TorrentSummary.getTorrentId(s),
         s.path,
-        s.fileModtimes,
+        s.completeFileModtimes,
         s.selections)
     }
   }

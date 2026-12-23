@@ -86,6 +86,19 @@ test('file names: allowed on Windows, unique, and unchanged elsewhere', async t 
     process.platform === 'win32' ? 'Episode One.mp4' : 'Episode: One?.mp4')
 })
 
+test('file names: original paths survive processing the metadata twice', async t => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')
+  Object.defineProperty(process, 'platform', { value: 'win32' })
+  t.teardown(() => Object.defineProperty(process, 'platform', platform))
+
+  const torrent = await createTorrent({ client: {}, private: true, _debug: () => {} })
+  const parsed = { files: [{ path: 'Show\\a: b.mp4' }], pieceLength: 1, announce: [], urlList: [], private: true }
+  torrent._processParsedTorrent(parsed)
+  torrent._processParsedTorrent(torrent)
+  t.equal(torrent.files[0].path, 'Show\\a b.mp4')
+  t.deepEqual(torrent._originalPaths, ['Show\\a: b.mp4'])
+})
+
 test('web seeds: original file names, escaped', async t => {
   await loadWebTorrent()
   const { default: WebConn } = await import('webtorrent/lib/webconn.js')

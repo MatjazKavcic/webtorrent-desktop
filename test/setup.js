@@ -1,10 +1,9 @@
 const Application = require('spectron').Application
 const { copyFileSync } = require('fs')
 const fs = require('fs')
-const parseTorrent = require('parse-torrent')
 const path = require('path')
 const PNG = require('pngjs').PNG
-const rimraf = require('rimraf')
+const { rimraf } = require('rimraf')
 
 const config = require('./config')
 
@@ -200,18 +199,20 @@ function compareFiles (t, pathActual, pathExpected) {
 }
 
 // Makes sure two torrents have the same infohash and flags
-function compareTorrentFiles (t, pathActual, pathExpected) {
+async function compareTorrentFiles (t, pathActual, pathExpected) {
   const bufActual = fs.readFileSync(pathActual)
   const bufExpected = fs.readFileSync(pathExpected)
-  const fieldsActual = extractImportantFields(parseTorrent(bufActual))
-  const fieldsExpected = extractImportantFields(parseTorrent(bufExpected))
+  const { default: parseTorrent } = await import('parse-torrent')
+  const fieldsActual = extractImportantFields(await parseTorrent(bufActual))
+  const fieldsExpected = extractImportantFields(await parseTorrent(bufExpected))
   t.deepEqual(fieldsActual, fieldsExpected, 'torrent contents: ' + pathActual)
 }
 
 // Makes sure two torrents have the same infohash and flags
-function compareTorrentFile (t, pathActual, fieldsExpected) {
+async function compareTorrentFile (t, pathActual, fieldsExpected) {
+  const { default: parseTorrent } = await import('parse-torrent')
   const bufActual = fs.readFileSync(pathActual)
-  const fieldsActual = extractImportantFields(parseTorrent(bufActual))
+  const fieldsActual = extractImportantFields(await parseTorrent(bufActual))
   if (Array.isArray(fieldsExpected.announce)) fieldsExpected.announce.sort()
   t.deepEqual(fieldsActual, fieldsExpected, 'torrent contents: ' + pathActual)
 }

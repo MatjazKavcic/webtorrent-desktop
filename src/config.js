@@ -1,4 +1,4 @@
-const appConfig = require('application-config')('WebTorrent')
+const appConfig = require('application-config').default('WebTorrent')
 const path = require('path')
 const { app } = require('electron')
 const arch = require('arch')

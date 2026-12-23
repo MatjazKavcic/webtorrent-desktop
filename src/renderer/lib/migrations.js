@@ -171,7 +171,7 @@ function migrate_0_17_2 (saved) {
   // Windows Explorer. See: https://github.com/webtorrent/webtorrent-desktop/issues/905
 
   const { copyFileSync } = require('fs')
-  const rimraf = require('rimraf')
+  const { rimraf } = require('rimraf')
 
   const OLD_NAME = 'The WIRED CD - Rip. Sample. Mash. Share.'
   const NEW_NAME = 'The WIRED CD - Rip. Sample. Mash. Share'

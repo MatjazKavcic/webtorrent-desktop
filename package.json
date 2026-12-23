@@ -12,7 +12,7 @@
       [
         "@babel/plugin-transform-react-jsx",
         {
-          "useBuiltIns": true
+          "runtime": "classic"
         }
       ]
     ]
@@ -21,67 +21,68 @@
     "url": "https://github.com/webtorrent/webtorrent-desktop/issues"
   },
   "dependencies": {
-    "@electron/remote": "2.1.3",
+    "@electron/remote": "2.1.4",
     "airplayer": "github:webtorrent/airplayer#fix-security",
-    "application-config": "2.0.0",
-    "arch": "2.2.0",
-    "auto-launch": "5.0.5",
-    "bitfield": "4.1.0",
+    "application-config": "3.0.0",
+    "arch": "3.0.0",
+    "auto-launch": "5.0.6",
+    "bitfield": "5.0.1",
+    "bittorrent-protocol": "^5.0.9",
     "capture-frame": "4.0.0",
-    "chokidar": "3.5.3",
+    "chokidar": "6.0.1",
     "chromecasts": "1.10.2",
-    "create-torrent": "5.0.9",
-    "debounce": "1.2.1",
+    "create-torrent": "6.1.3",
+    "debounce": "4.0.0",
     "dlnacasts": "0.1.0",
     "drag-drop": "7.2.0",
     "es6-error": "4.1.1",
     "fn-getter": "1.0.0",
-    "iso-639-1": "2.1.15",
+    "iso-639-1": "3.1.7",
     "languagedetect": "2.0.0",
     "location-history": "1.1.2",
     "material-ui": "0.20.2",
-    "music-metadata": "7.14.0",
+    "music-metadata": "13.6.5",
     "network-address": "1.1.2",
-    "parse-torrent": "9.1.5",
+    "parse-torrent": "11.0.24",
     "prettier-bytes": "1.0.4",
     "prop-types": "15.8.1",
-    "react": "17.0.2",
-    "react-dom": "17.0.2",
-    "rimraf": "4.4.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "rimraf": "6.1.6",
     "run-parallel": "1.2.0",
-    "semver": "7.7.2",
+    "semver": "7.8.6",
     "simple-concat": "1.0.1",
     "simple-get": "4.0.1",
     "srt-to-vtt": "1.1.3",
     "vlc-command": "1.2.0",
-    "webtorrent": "1.9.7",
-    "winreg": "1.2.4"
+    "webrtc-polyfill": "file:./vendor/webrtc-polyfill",
+    "webtorrent": "3.0.21",
+    "winreg": "1.2.5"
   },
   "devDependencies": {
-    "@babel/cli": "7.29.7",
-    "@babel/core": "7.29.7",
-    "@babel/eslint-parser": "7.29.9",
-    "@babel/plugin-transform-react-jsx": "7.29.7",
-    "cross-zip": "4.0.0",
+    "@babel/cli": "8.1.8",
+    "@babel/core": "8.1.9",
+    "@babel/plugin-transform-react-jsx": "8.1.5",
+    "@electron/notarize": "3.1.2",
+    "@electron/osx-sign": "2.7.3",
+    "@electron/packager": "20.3.1",
+    "cross-zip": "4.1.0",
     "depcheck": "1.4.7",
-    "electron": "^39.8.9",
-    "electron-notarize": "1.2.2",
-    "electron-osx-sign": "0.6.0",
-    "electron-packager": "17.1.2",
+    "electron": "45.8.2",
     "electron-winstaller": "5.4.4",
-    "gh-release": "7.0.2",
+    "gh-release": "8.1.0",
     "minimist": "1.2.8",
     "nodemon": "3.1.14",
-    "open": "8.4.2",
-    "plist": "3.1.1",
+    "open": "11.0.4",
+    "plist": "6.0.2",
     "pngjs": "7.0.0",
     "run-series": "1.1.9",
     "spectron": "19.0.0",
     "standard": "17.1.2",
-    "tape": "5.10.3"
+    "tape": "5.11.0"
   },
   "engines": {
-    "node": "^20.0.0 || ^22.0.0 || ^24.0.0 || ^26.0.0",
+    "node": "^22.18.0 || >=24.11.0",
     "npm": "^9.0.0 || ^10.0.0 || ^11.0.0"
   },
   "homepage": "https://webtorrent.io",
@@ -98,14 +99,21 @@
   "license": "MIT",
   "main": "index.js",
   "optionalDependencies": {
-    "appdmg": "^0.6.0",
-    "electron-installer-debian": "^3.2.0",
-    "electron-installer-redhat": "^3.4.0"
+    "appdmg": "^0.6.6",
+    "electron-installer-debian": "^4.0.0",
+    "electron-installer-redhat": "^4.0.0"
+  },
+  "overrides": {
+    "material-ui": {
+      "react": "$react",
+      "react-dom": "$react-dom"
+    },
+    "webrtc-polyfill": "$webrtc-polyfill"
   },
   "private": true,
   "codecPack": {
     "enabled": true,
-    "nwjsFfmpegVersion": "0.105.0"
+    "nwjsFfmpegVersion": "0.119.2"
   },
   "productName": "WebTorrent",
   "repository": {
@@ -122,13 +130,11 @@
     "open-config": "node ./bin/open-config.js",
     "package": "node ./bin/package.js",
     "start": "npm run build && electron --no-sandbox .",
-    "test": "standard && depcheck --ignores=standard,@babel/eslint-parser,@electron/get,extract-zip --ignore-dirs=build,dist",
+    "test": "standard && depcheck --ignores=standard,webrtc-polyfill --ignore-dirs=build,dist && npm run test-unit",
+    "test-unit": "tape \"test/unit/*.js\"",
     "test-integration": "npm run build && node ./test",
     "update-authors": "./bin/update-authors.sh",
     "watch": "nodemon --exec \"npm run start\" --ext js,css --ignore build/ --ignore dist/"
-  },
-  "standard": {
-    "parser": "@babel/eslint-parser"
   },
   "renovate": {
     "extends": [

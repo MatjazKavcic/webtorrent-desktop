@@ -1,0 +1,8 @@
+{
+  "name": "webrtc-polyfill",
+  "description": "Uses the WebRTC built into Electron instead of a native Node.js module",
+  "version": "1.2.2",
+  "private": true,
+  "type": "module",
+  "exports": "./index.js"
+}

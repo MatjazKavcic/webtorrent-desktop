@@ -21,13 +21,13 @@ const State = require('./lib/state')
 State.load(onState)
 
 const createGetter = require('fn-getter')
-const debounce = require('debounce')
+const debounce = require('debounce').default
 const dragDrop = require('drag-drop')
 const electron = require('electron')
 const remote = require('@electron/remote')
 const fs = require('fs')
 const React = require('react')
-const ReactDOM = require('react-dom')
+const { createRoot } = require('react-dom/client')
 
 const config = require('../config')
 const telemetry = require('./lib/telemetry')
@@ -132,9 +132,8 @@ function onState (err, _state) {
   resumeTorrents()
 
   // Initialize ReactDOM
-  ReactDOM.render(
-    <App state={state} ref={elem => { app = elem }} />,
-    document.querySelector('#body')
+  createRoot(document.querySelector('#body')).render(
+    <App state={state} ref={elem => { app = elem }} />
   )
 
   // Calling update() updates the UI given the current state
@@ -159,7 +158,7 @@ function onState (err, _state) {
 
   const debouncedFullscreenToggle = debounce(() => {
     dispatch('toggleFullScreen')
-  }, 1000, true)
+  }, 1000, { immediate: true })
 
   document.addEventListener('wheel', event => {
     // ctrlKey detects pinch to zoom, http://crbug.com/289887
@@ -218,6 +217,7 @@ function lazyLoadCast () {
 // 4. controller - the controller handles the event, changing the state object
 function update () {
   controllers.playback().showOrHidePlayerControls()
+  if (!app) return // React hasn't rendered the app yet
   app.setState(state)
   updateElectron()
 }

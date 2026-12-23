@@ -1,4 +1,4 @@
-const rimraf = require('rimraf')
+const { rimraf } = require('rimraf')
 const test = require('tape')
 
 const config = require('./config')

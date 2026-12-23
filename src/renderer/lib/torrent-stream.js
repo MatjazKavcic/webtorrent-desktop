@@ -1,0 +1,163 @@
+/**
+ * Reads files from torrents that are still downloading, and decides which pieces to
+ * download first so that videos start quickly and don't stall.
+ */
+module.exports = {
+  createFileStream,
+  getFastStartRanges,
+  prioritizeFastStart
+}
+
+const path = require('path')
+const { Readable } = require('stream')
+
+const mediaExtensions = require('./media-extensions')
+
+const MB = 1024 * 1024
+
+// How much of the start of each video to download before anything else
+const FAST_START_BYTES = 4 * MB
+
+// How far ahead of the playback position pieces are urgent. Slow peers lose their
+// requests for urgent pieces to faster peers.
+const URGENT_BYTES = 16 * MB
+
+// Pieces can be large (16 MB or more), so pass them on in smaller chunks
+const CHUNK_BYTES = 256 * 1024
+
+// These formats often store their index at the end of the file. A video can't start to
+// play without it.
+const INDEX_AT_END_EXTENSIONS = ['.m4v', '.mov', '.mp4']
+
+// Selections made by prioritizeFastStart, for each torrent
+const fastStartRanges = new WeakMap()
+
+/**
+ * Create a stream of (part of) a file. Pieces that are missing are downloaded first.
+ *
+ * @param {File} file WebTorrent file
+ * @param {Object} opts
+ * @param {number} opts.start first byte
+ * @param {number} opts.end last byte (inclusive)
+ * @param {boolean=} opts.background true for posters and previews. These only request
+ *   the pieces they need right now, so that they don't slow down the video being watched.
+ */
+function createFileStream (file, { start, end, background = false }) {
+  const abortController = new AbortController()
+  const stream = Readable.from(
+    readFile(file, start, end, background, abortController.signal),
+    // Read from disk only when the player needs more data
+    { objectMode: false, highWaterMark: CHUNK_BYTES }
+  )
+  // Destroying the stream waits for the generator to finish, and a generator can't be
+  // stopped while it waits for a piece. So end that wait first.
+  const destroy = stream._destroy
+  stream._destroy = function (err, cb) {
+    abortController.abort()
+    destroy.call(this, err, cb)
+  }
+  return stream
+}
+
+async function * readFile (file, start, end, background, signal) {
+  const torrent = file._torrent
+  if (!torrent || torrent.destroyed) return
+
+  const { pieceLength } = torrent
+  const firstByte = file.offset + start
+  const lastByte = file.offset + end
+  const firstPiece = Math.floor(firstByte / pieceLength)
+  const lastPiece = Math.floor(lastByte / pieceLength)
+  const numAhead = Math.ceil(URGENT_BYTES / pieceLength)
+
+  let selection = null
+  const select = (from, to) => {
+    deselect()
+    selection = [from, to]
+    torrent._select(from, to, 1, null, true)
+  }
+  const deselect = () => {
+    if (selection && !torrent.destroyed) torrent._deselect(...selection, true)
+    selection = null
+  }
+
+  try {
+    if (!background) select(firstPiece, lastPiece)
+
+    for (let piece = firstPiece; piece <= lastPiece; piece++) {
+      if (signal.aborted || torrent.destroyed) return
+
+      const isMissing = !torrent.bitfield.get(piece)
+      if (background && isMissing) select(piece, piece)
+      if (!background) torrent.critical(piece, Math.min(piece + numAhead, lastPiece))
+      if (isMissing && !await waitForPiece(torrent, piece, signal)) return
+
+      const pieceStart = piece * pieceLength
+      const from = Math.max(firstByte - pieceStart, 0)
+      const to = Math.min(lastByte - pieceStart + 1, pieceLength)
+      const data = await getFromStore(torrent, piece, from, to - from)
+      for (let i = 0; i < data.length; i += CHUNK_BYTES) {
+        yield data.subarray(i, i + CHUNK_BYTES)
+      }
+    }
+  } finally {
+    deselect()
+  }
+}
+
+// Returns a promise for true when the piece is there, or false if it's never coming
+function waitForPiece (torrent, piece, signal) {
+  return new Promise(resolve => {
+    const onVerified = index => { if (index === piece) done(true) }
+    const onStop = () => done(false)
+    const done = result => {
+      torrent.removeListener('verified', onVerified)
+      torrent.removeListener('close', onStop)
+      signal.removeEventListener('abort', onStop)
+      resolve(result)
+    }
+    torrent.on('verified', onVerified)
+    torrent.on('close', onStop)
+    signal.addEventListener('abort', onStop)
+  })
+}
+
+function getFromStore (torrent, piece, offset, length) {
+  return new Promise((resolve, reject) => {
+    torrent.store.get(piece, { offset, length }, (err, data) => {
+      if (err) reject(err)
+      else resolve(data)
+    })
+  })
+}
+
+/**
+ * Download the start of the given files first, and the end if a video may need it to
+ * start. Replaces what an earlier call prioritized. Call this before selecting the
+ * files themselves: WebTorrent downloads selections in the order they were made.
+ */
+function prioritizeFastStart (torrent, files) {
+  const previous = fastStartRanges.get(torrent) || []
+  previous.forEach(([from, to]) => torrent._deselect(from, to, true))
+
+  const ranges = files.flatMap(file => getFastStartRanges(file, torrent.pieceLength))
+  ranges.forEach(([from, to]) => torrent._select(from, to, 0, null, true))
+  fastStartRanges.set(torrent, ranges)
+}
+
+// Returns a list of [first piece, last piece]
+function getFastStartRanges (file, pieceLength) {
+  const extension = path.extname(file.name).toLowerCase()
+  if (file.length === 0 || !mediaExtensions.video.includes(extension)) return []
+
+  const firstPiece = file._startPiece
+  const lastPiece = file._endPiece
+  const headBytes = Math.min(FAST_START_BYTES, file.length)
+  const headEnd = Math.floor((file.offset + headBytes - 1) / pieceLength)
+
+  const ranges = [[firstPiece, headEnd]]
+  if (INDEX_AT_END_EXTENSIONS.includes(extension) && lastPiece > headEnd) {
+    ranges.push([lastPiece, lastPiece])
+  }
+  return ranges
+}

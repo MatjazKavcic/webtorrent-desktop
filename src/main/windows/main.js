@@ -15,7 +15,7 @@ const main = module.exports = {
 }
 
 const { app, BrowserWindow, screen } = require('electron')
-const debounce = require('debounce')
+const debounce = require('debounce').default
 
 const config = require('../../config')
 const log = require('../log')

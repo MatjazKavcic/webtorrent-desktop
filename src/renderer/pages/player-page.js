@@ -944,7 +944,7 @@ function renderPreview (state) {
     >
       <div style={{ width, height, backgroundColor: 'black' }}>
         <video
-          src={Playlist.getCurrentLocalURL(state)}
+          src={Playlist.getCurrentLocalURL(state) + '?background'}
           id='preview'
           style={{ border: '1px solid lightgrey', borderRadius: 2 }}
         />

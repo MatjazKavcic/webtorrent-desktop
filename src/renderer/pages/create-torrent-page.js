@@ -1,9 +1,9 @@
-const createTorrent = require('create-torrent')
 const path = require('path')
 const prettyBytes = require('prettier-bytes')
 const React = require('react')
 
 const { dispatch, dispatcher } = require('../lib/dispatcher')
+const State = require('../lib/state')
 
 const FlatButton = require('material-ui/FlatButton').default
 const RaisedButton = require('material-ui/RaisedButton').default
@@ -52,7 +52,7 @@ class CreateTorrentPage extends React.Component {
     }
 
     // Default trackers
-    const trackers = createTorrent.announceList.join('\n')
+    const trackers = State.getDefaultTrackers().join('\n')
 
     this.state = {
       comment: '',

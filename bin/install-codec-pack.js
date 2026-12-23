@@ -21,7 +21,8 @@ const RELEASE_BASE =
 // Electron major -> nwjs-ffmpeg-prebuilt tag (NW.js version with matching Chromium)
 const ELECTRON_FFMPEG_TAG = {
   27: '0.81.0',
-  39: '0.105.0'
+  39: '0.105.0',
+  45: '0.119.2'
 }
 
 function resolveTag (electronVersion) {

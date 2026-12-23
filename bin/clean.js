@@ -8,7 +8,7 @@
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const rimraf = require('rimraf')
+const { rimraf } = require('rimraf')
 
 const config = require('../src/config')
 const handlers = require('../src/main/handlers')

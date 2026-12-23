@@ -1,21 +1,26 @@
-const appConfig = require('application-config')('WebTorrent')
+const createAppConfig = require('application-config').default
 const path = require('path')
 const { EventEmitter } = require('events')
 
 const config = require('../../config')
-const defaultAnnounceList = require('create-torrent').announceList.map((arr) => arr[0])
+
+const appConfig = createAppConfig('WebTorrent')
 
 const SAVE_DEBOUNCE_INTERVAL = 1000
 
 appConfig.filePath = path.join(config.CONFIG_PATH, 'config.json')
 
+// Trackers to use by default. Set by load().
+let defaultAnnounceList = null
+
 const State = module.exports = Object.assign(new EventEmitter(), {
   getDefaultPlayState,
+  getDefaultTrackers: () => defaultAnnounceList,
   load,
   // state.save() calls are rate-limited. Use state.saveImmediate() to skip limit.
   save (...args) {
     // Perf optimization: Lazy-require debounce (and it's dependencies)
-    const debounce = require('debounce')
+    const debounce = require('debounce').default
     // After first State.save() invokation, future calls go straight to the
     // debounced function
     State.save = debounce(saveImmediate, SAVE_DEBOUNCE_INTERVAL)
@@ -118,9 +123,9 @@ function getDefaultPlayState () {
 }
 
 /* If the saved state file doesn't exist yet, here's what we use instead */
-function setupStateSaved () {
+async function setupStateSaved () {
   const { copyFileSync, mkdirSync, readFileSync } = require('fs')
-  const parseTorrent = require('parse-torrent')
+  const { default: parseTorrent, toMagnetURI } = await import('parse-torrent')
 
   const saved = {
     prefs: {
@@ -135,7 +140,7 @@ function setupStateSaved () {
       highestPlaybackPriority: true,
       globalTrackers: defaultAnnounceList
     },
-    torrents: config.DEFAULT_TORRENTS.map(createTorrentObject),
+    torrents: await Promise.all(config.DEFAULT_TORRENTS.map(createTorrentObject)),
     torrentsToResume: [],
     version: config.APP_VERSION /* make sure we can upgrade gracefully later */
   }
@@ -159,10 +164,10 @@ function setupStateSaved () {
 
   return saved
 
-  function createTorrentObject (t) {
+  async function createTorrentObject (t) {
     // TODO: Doing several sync calls during first startup is not ideal
     const torrent = readFileSync(path.join(config.STATIC_PATH, t.torrentFileName))
-    const parsedTorrent = parseTorrent(torrent)
+    const parsedTorrent = await parseTorrent(torrent)
 
     return {
       status: 'paused',
@@ -171,7 +176,7 @@ function setupStateSaved () {
       displayName: t.name,
       posterFileName: parsedTorrent.infoHash + path.extname(t.posterFileName),
       torrentFileName: parsedTorrent.infoHash + '.torrent',
-      magnetURI: parseTorrent.toMagnetURI(parsedTorrent),
+      magnetURI: toMagnetURI(parsedTorrent),
       files: parsedTorrent.files,
       selections: parsedTorrent.files.map((x) => true),
       testID: t.testID
@@ -214,12 +219,15 @@ function getGlobalTrackers () {
 }
 
 async function load (cb) {
+  const { announceList } = await import('create-torrent')
+  defaultAnnounceList = announceList.map((arr) => arr[0])
+
   let saved = await appConfig.read()
 
   if (!saved || !saved.version) {
     console.log('Missing config file: Creating new one')
     try {
-      saved = setupStateSaved()
+      saved = await setupStateSaved()
     } catch (err) {
       onSavedState(err)
       return

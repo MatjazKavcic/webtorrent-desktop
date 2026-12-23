@@ -58,6 +58,8 @@ $ cd webtorrent-desktop
 $ npm install
 ```
 
+This needs Node.js 22.18 or later (22.x), or 24.11 or later.
+
 ### Run the app
 
 ```
@@ -72,7 +74,7 @@ Restart the app automatically every time code changes. Useful during development
 $ npm run watch
 ```
 
-### Run linters
+### Run linters and unit tests
 
 ```
 $ npm test

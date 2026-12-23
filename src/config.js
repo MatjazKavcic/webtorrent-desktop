@@ -14,6 +14,13 @@ const PORTABLE_PATH = IS_TEST
 const IS_PRODUCTION = isProduction()
 const IS_PORTABLE = isPortable()
 
+// On Windows, the torrent list used to be in the folder that the app is installed in. The
+// installer deletes that folder. See `src/main/move-config.js`.
+const OLD_CONFIG_PATH = process.platform === 'win32' && !IS_PORTABLE
+  ? path.dirname(appConfig.filePath)
+  : null
+let configPath = null
+
 const UI_HEADER_HEIGHT = 38
 const UI_TORRENT_HEIGHT = 100
 
@@ -31,7 +38,12 @@ module.exports = {
   APP_VERSION,
   APP_WINDOW_TITLE: APP_NAME,
 
-  CONFIG_PATH: getConfigPath(),
+  // These are getters, since the main process first has to move the files from the old folder
+  get CONFIG_PATH () { return getConfigPath() },
+  get POSTER_PATH () { return path.join(getConfigPath(), 'Posters') },
+  get TORRENT_PATH () { return path.join(getConfigPath(), 'Torrents') },
+  NEW_CONFIG_PATH: getNewConfigPath(),
+  OLD_CONFIG_PATH,
 
   DEFAULT_TORRENTS: [
     {
@@ -84,10 +96,8 @@ module.exports = {
 
   OS_SYSARCH: arch() === 'x86' ? 'ia32' : 'x64', // The update server knows only these two
 
-  POSTER_PATH: path.join(getConfigPath(), 'Posters'),
   ROOT_PATH: path.join(__dirname, '..'),
   STATIC_PATH: path.join(__dirname, '..', 'static'),
-  TORRENT_PATH: path.join(getConfigPath(), 'Torrents'),
 
   WINDOW_ABOUT: 'file://' + path.join(__dirname, '..', 'static', 'about.html'),
   WINDOW_MAIN: 'file://' + path.join(__dirname, '..', 'static', 'main.html'),
@@ -105,8 +115,23 @@ module.exports = {
 }
 
 function getConfigPath () {
+  if (!configPath) {
+    const fs = require('fs')
+    const hasConfig = folder => fs.existsSync(path.join(folder, 'config.json'))
+    const newPath = getNewConfigPath()
+    // Keep using the old folder if moving the files failed
+    const useOldPath = OLD_CONFIG_PATH && !hasConfig(newPath) && hasConfig(OLD_CONFIG_PATH)
+    configPath = useOldPath ? OLD_CONFIG_PATH : newPath
+  }
+  return configPath
+}
+
+function getNewConfigPath () {
   if (IS_PORTABLE) {
     return PORTABLE_PATH
+  } else if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(require('os').homedir(), 'AppData', 'Roaming')
+    return path.join(appData, APP_NAME)
   } else {
     return path.dirname(appConfig.filePath)
   }
@@ -114,7 +139,7 @@ function getConfigPath () {
 
 function getDefaultDownloadPath () {
   if (IS_PORTABLE) {
-    return path.join(getConfigPath(), 'Downloads')
+    return path.join(PORTABLE_PATH, 'Downloads')
   } else {
     return getPath('downloads')
   }

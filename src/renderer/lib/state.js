@@ -8,8 +8,6 @@ const appConfig = createAppConfig('WebTorrent')
 
 const SAVE_DEBOUNCE_INTERVAL = 1000
 
-appConfig.filePath = path.join(config.CONFIG_PATH, 'config.json')
-
 // Trackers to use by default. Set by load().
 let defaultAnnounceList = null
 
@@ -72,10 +70,9 @@ function getDefaultState () {
      * Mac                  ~/Library/Application Support/WebTorrent/config.json
      * Linux (XDG)          $XDG_CONFIG_HOME/WebTorrent/config.json
      * Linux (Legacy)       ~/.config/WebTorrent/config.json
-     * Windows (> Vista)    %LOCALAPPDATA%/WebTorrent/config.json
-     * Windows (XP, 2000)   %USERPROFILE%/Local Settings/Application Data/WebTorrent/config.json
+     * Windows              %APPDATA%/WebTorrent/config.json
      *
-     * Also accessible via `require('application-config')('WebTorrent').filePath`
+     * Also accessible via `config.CONFIG_PATH`
      */
     saved: {},
 
@@ -222,6 +219,7 @@ async function load (cb) {
   const { announceList } = await import('create-torrent')
   defaultAnnounceList = announceList.map((arr) => arr[0])
 
+  appConfig.filePath = path.join(config.CONFIG_PATH, 'config.json')
   let saved = await appConfig.read()
 
   if (!saved || !saved.version) {

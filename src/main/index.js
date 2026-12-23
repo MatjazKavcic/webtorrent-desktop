@@ -54,6 +54,13 @@ if (!shouldQuit && !config.IS_PORTABLE) {
 if (shouldQuit) {
   app.quit()
 } else {
+  if (config.OLD_CONFIG_PATH) {
+    try {
+      require('./move-config')(config.OLD_CONFIG_PATH, config.NEW_CONFIG_PATH)
+    } catch (err) {
+      console.error('Could not move the torrent list, so it stays in the old folder', err)
+    }
+  }
   init()
 }
 

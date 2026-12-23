@@ -14,16 +14,26 @@ function moveConfig (oldPath, newPath) {
   if (!hasConfig(oldPath) || hasConfig(newPath)) return
 
   // Make a complete copy first, so that the new folder never has only some of the files
-  const tempPath = newPath + '.tmp'
-  fs.rmSync(tempPath, { recursive: true, force: true })
-  fs.mkdirSync(tempPath)
-  for (const name of NAMES) {
-    const oldName = path.join(oldPath, name)
-    if (fs.existsSync(oldName)) fs.cpSync(oldName, path.join(tempPath, name), { recursive: true })
+  const tempPath = fs.mkdtempSync(newPath + '.tmp-')
+  const copied = []
+  try {
+    for (const name of NAMES) {
+      try {
+        fs.statSync(path.join(oldPath, name))
+      } catch (err) {
+        if (err.code === 'ENOENT') continue
+        throw err
+      }
+      fs.cpSync(path.join(oldPath, name), path.join(tempPath, name), { recursive: true })
+      copied.push(name)
+    }
+    fs.renameSync(tempPath, newPath)
+  } catch (err) {
+    fs.rmSync(tempPath, { recursive: true, force: true })
+    throw err
   }
-  fs.renameSync(tempPath, newPath)
 
-  for (const name of NAMES) {
+  for (const name of copied) {
     try {
       fs.rmSync(path.join(oldPath, name), { recursive: true, force: true })
     } catch (err) {

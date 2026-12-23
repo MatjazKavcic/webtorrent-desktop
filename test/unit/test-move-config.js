@@ -25,7 +25,6 @@ test('move-config: moves only the files of the torrent list', t => {
   write('old/Torrents/a.torrent', 'a')
   write('old/Posters/a.jpg', 'a')
   write('old/Update.exe', 'installer')
-  write('new.tmp/Torrents/b.torrent', 'left over from an earlier attempt')
 
   move()
   const expected = ['new/Posters/a.jpg', 'new/Torrents/a.torrent', 'new/config.json', 'old/Update.exe']
@@ -53,6 +52,6 @@ test('move-config: keeps the old files if it fails', t => {
   write('old/Torrents/a.torrent', 'a')
   write('new/other', 'the folder is in use')
   t.throws(move)
-  t.deepEqual(list().filter(name => !name.startsWith('new.tmp/')), ['new/other', 'old/Torrents/a.torrent', 'old/config.json'])
+  t.deepEqual(list(), ['new/other', 'old/Torrents/a.torrent', 'old/config.json'])
   t.end()
 })

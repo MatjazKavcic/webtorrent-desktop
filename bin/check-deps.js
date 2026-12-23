@@ -8,51 +8,63 @@
  */
 
 const { execSync } = require('child_process')
-const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
 
+const getTargetArch = require('./target-arch')
+
 const ROOT = path.join(__dirname, '..')
-const STAMP_PATH = path.join(ROOT, 'node_modules', '.installed-deps')
+
+// The CPU that the Electron binary is for. npm deletes this when it replaces Electron.
+const ARCH_FILE = 'node_modules/electron/.installed-arch'
 
 if (require.main === module) main()
 
-module.exports = { isSupportedNode }
+module.exports = { isInstalled, isSupportedNode }
 
 function main () {
-  const { engines } = readJSON('package.json')
+  const { engines } = readJSON(ROOT, 'package.json')
   if (!isSupportedNode(process.versions.node, engines.node)) {
     console.error(`Node.js ${engines.node} is needed, but this is ${process.versions.node}.`)
     process.exit(1)
   }
 
-  if (process.argv.includes('--save')) return save()
-  if (isInstalled()) return
-
-  console.log('Dependencies are missing or outdated. Installing them...')
-  execSync('npm install', { cwd: ROOT, stdio: 'inherit' })
-  save() // npm may have updated package-lock.json after the postinstall script ran
+  const arch = getTargetArch()
+  if (process.argv.includes('--save-arch')) {
+    fs.writeFileSync(path.join(ROOT, ARCH_FILE), arch)
+  } else if (!isInstalled(ROOT, arch)) {
+    console.log('Dependencies are missing or outdated. Installing them...')
+    execSync('npm install', { cwd: ROOT, stdio: 'inherit' })
+  }
 }
 
-function isInstalled () {
-  // The Electron binary is downloaded separately
-  return fs.existsSync(path.join(ROOT, 'node_modules', 'electron', 'path.txt')) &&
-    fs.existsSync(STAMP_PATH) && fs.readFileSync(STAMP_PATH, 'utf8') === getStamp()
+function isInstalled (root, arch) {
+  const pkg = readJSON(root, 'package.json')
+  const { packages } = readJSON(root, 'package-lock.json')
+
+  // Was package.json changed by hand?
+  const isLocked = ['dependencies', 'devDependencies', 'optionalDependencies'].every(type => {
+    return isSame(pkg[type], packages[''][type])
+  })
+  if (!isLocked) return false
+
+  const hasPackages = Object.entries(packages).every(([location, { version, link, optional }]) => {
+    if (!location.startsWith('node_modules/')) return true
+    const installed = readJSON(root, `${location}/package.json`)
+    // Optional packages are missing when they don't support this platform
+    if (!installed) return Boolean(optional)
+    return link || installed.version === version
+  })
+  if (!hasPackages) return false
+
+  // The Electron binary is downloaded separately. path.txt exists when that is done.
+  return fs.existsSync(path.join(root, 'node_modules/electron/path.txt')) &&
+    readFile(root, ARCH_FILE) === arch
 }
 
-function save () {
-  fs.writeFileSync(STAMP_PATH, getStamp())
-}
-
-// Changes when other packages are needed. Some are different for each platform.
-function getStamp () {
-  const { dependencies, devDependencies, optionalDependencies, overrides } = readJSON('package.json')
-  const needed = [
-    process.platform, process.arch,
-    dependencies, devDependencies, optionalDependencies, overrides,
-    readJSON('package-lock.json')
-  ]
-  return crypto.createHash('sha256').update(JSON.stringify(needed)).digest('hex')
+function isSame (a = {}, b = {}) {
+  const names = Object.keys(a)
+  return names.length === Object.keys(b).length && names.every(name => a[name] === b[name])
 }
 
 // Supports the two kinds of ranges in package.json: ^1.2.3 and >=1.2.3
@@ -66,6 +78,16 @@ function isSupportedNode (version, range) {
   })
 }
 
-function readJSON (name) {
-  return JSON.parse(fs.readFileSync(path.join(ROOT, name), 'utf8'))
+// Returns null if the file doesn't exist
+function readFile (root, name) {
+  try {
+    return fs.readFileSync(path.join(root, name), 'utf8')
+  } catch (err) {
+    if (err.code === 'ENOENT') return null
+    throw err
+  }
+}
+
+function readJSON (root, name) {
+  return JSON.parse(readFile(root, name))
 }

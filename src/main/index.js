@@ -85,7 +85,13 @@ function init () {
   }, onReady)
 
   function onReady (err, results) {
-    if (err) throw err
+    if (err) {
+      // Don't start with an empty torrent list, since that would replace the existing one
+      const { dialog } = require('electron')
+      dialog.showErrorBox('WebTorrent could not read its torrent list', err.message)
+      app.exit(1)
+      return
+    }
 
     isReady = true
     const state = results.state

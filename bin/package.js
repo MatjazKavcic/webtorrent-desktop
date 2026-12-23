@@ -500,10 +500,12 @@ function buildWin32 (cb) {
 
       const inPath = path.join(DIST_PATH, path.basename(filesPath))
       const outPath = path.join(DIST_PATH, BUILD_NAME + '-win.zip')
-      zip.zipSync(inPath, outPath)
-
-      console.log('Windows: Created portable app.')
-      cb(null)
+      // On Windows, zipSync doesn't work with Node.js 26
+      zip.zip(inPath, outPath, function (err) {
+        if (err) return cb(err)
+        console.log('Windows: Created portable app.')
+        cb(null)
+      })
     }
   }).catch(function (err) {
     cb(err)
@@ -627,7 +629,9 @@ function buildLinux (cb) {
 }
 
 function printDone (err) {
-  if (err) console.error(err.message || err)
+  if (!err) return
+  console.error(err.message || err)
+  process.exitCode = 1
 }
 
 /*

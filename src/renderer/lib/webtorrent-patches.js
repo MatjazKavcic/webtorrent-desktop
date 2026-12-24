@@ -7,6 +7,11 @@
 const crypto = require('crypto')
 const path = require('path')
 
+const {
+  cancelRequest, getExpectedBlocksPerSecond, getSecondsForNext, getSortedRequests, isMuchSooner
+} = require('./peer-speed')
+const { isRejected } = require('./torrent-peers')
+
 const MAX_CACHE_SLOTS = 20 // WebTorrent's own default
 const MAX_CACHE_BYTES = 64 * 1024 * 1024
 
@@ -24,6 +29,12 @@ const CONNECTION_METHODS = [
 // How many peers to remember the connection attempts of, for each torrent
 const MAX_CONNECT_ATTEMPTS_ENTRIES = 1000
 
+// Get at most this many blocks with each request to a web seed (1 MB)
+const MAX_WEB_SEED_BLOCKS = 64
+
+// Leave less than this many blocks to other peers
+const MIN_WEB_SEED_BLOCKS = 16
+
 module.exports = {
   loadWebTorrent,
   getCacheSlots,
@@ -33,13 +44,15 @@ module.exports = {
 
 async function loadWebTorrent () {
   const [
-    { default: WebTorrent }, { default: Torrent }, { default: WebConn }, { default: Wire }
+    { default: WebTorrent }, { default: Torrent }, { default: WebConn }, { default: Wire }, { default: Piece }
   ] = await Promise.all([
     import('webtorrent'),
     import('webtorrent/lib/torrent.js'),
     import('webtorrent/lib/webconn.js'),
-    import('bittorrent-protocol')
+    import('bittorrent-protocol'),
+    import('torrent-piece')
   ])
+  patchPieces(Piece.prototype)
   patchTorrent(Torrent.prototype)
   patchWebSeeds(WebConn.prototype)
   patchEncryption(Wire)
@@ -53,8 +66,9 @@ function patchTorrent (proto) {
   // Fail loudly if a new version of WebTorrent changes the code patched below
   if (!/IDLE_CALLBACK\(/.test(proto._update) ||
       typeof proto._updateWireWrapper !== 'function' ||
-      typeof proto._request !== 'function' || // Used in torrent-rush.js
-      !/emit\('hotswap', minWire/.test(proto._hotswap) ||
+      typeof proto._updateWire !== 'function' ||
+      !/this\._reservations\[index\]/.test(proto._hotswap) ||
+      !/self\._hotswap\(wire, index\)/.test(proto._request) ||
       !/this\._storeCacheSlots/.test(proto._onMetadata) ||
       typeof proto._processParsedTorrent !== 'function' ||
       !/client\.secure/.test(proto._addPeer) ||
@@ -104,6 +118,7 @@ function patchTorrent (proto) {
   proto._addPeer = function (peer, type, source) {
     // Not an address, but a connection that already exists (WebRTC)
     if (typeof peer !== 'string') return addPeer.call(this, peer, type, source)
+    if (this.client && isRejected(this, peer)) return null
 
     const { client } = this
     const methods = CONNECTION_METHODS.filter(({ type }) => type === 'tcp' || canUseUtp(this, peer))
@@ -123,27 +138,51 @@ function patchTorrent (proto) {
     }
   }
 
-  // WebTorrent can give the blocks that a slow peer was asked for to another peer, without
-  // cancelling the requests. Mark those, see torrent-rush.js. If they fail later, WebTorrent
-  // would make the blocks available once more, and download them twice. Not for web seeds:
-  // only the first block of their requests is available, and the others must be when they fail.
-  const hotswap = proto._hotswap
+  // When all blocks of a piece were requested, WebTorrent can give those of a slow peer to a
+  // faster one. It doesn't cancel the requests though, so they arrive twice. It also takes them
+  // from new peers, that didn't have the time to send anything. So choose by the time that the
+  // block would arrive, and cancel the request.
   proto._hotswap = function (wire, index) {
-    const onHotswap = slowWire => slowWire.requests.forEach(request => {
-      if (slowWire.type === 'webSeed' || request.piece !== index || request.isReleased) return
-      const { callback } = request
-      request.isReleased = true
-      request.callback = (err, chunk) => {
-        if (!err) callback(err, chunk)
-        else if (!this.destroyed) this._update()
-      }
-    })
-    this.once('hotswap', onHotswap)
-    try {
-      return hotswap.call(this, wire, index)
-    } finally {
-      this.removeListener('hotswap', onHotswap)
+    if (wire.type === 'webSeed') return false // One block isn't worth a request
+    const seconds = getSecondsForNext(wire)
+    let slowest = null
+    for (const other of new Set(this._reservations[index])) {
+      // Web seeds send many blocks at once
+      if (!other || other === wire || other.type === 'webSeed') continue
+      const blocksPerSecond = getExpectedBlocksPerSecond(other)
+      if (!isMuchSooner(seconds, other.requests.length / blocksPerSecond)) continue // Its last one
+      getSortedRequests(other).forEach((request, i) => {
+        const otherSeconds = (i + 1) / blocksPerSecond
+        if (request.piece !== index || !isMuchSooner(seconds, otherSeconds)) return
+        if (!slowest || otherSeconds > slowest.seconds) slowest = { wire: other, request, seconds: otherSeconds }
+      })
     }
+    if (!slowest) return false
+    cancelRequest(slowest.wire, slowest.request)
+    return true
+  }
+
+  // While the player waits after a start or a jump, peers only get what it needs first. Requests
+  // for later parts would slow that down if the internet connection is the limit.
+  const updateWire = proto._updateWire
+  proto._updateWire = function (wire) {
+    const pieces = getFocusPieces(this).filter(piece => wire.peerPieces.get(piece))
+    if (pieces.length === 0) return updateWire.call(this, wire)
+    if (wire.destroyed || wire.peerChoking) return
+    for (const piece of pieces) {
+      while (this._request(wire, piece, false)) {
+        // Request as many blocks as possible
+      }
+    }
+  }
+
+  // Every request to a web seed takes a while to start. So leave a few blocks to other peers, if
+  // it has something else to do.
+  const request = proto._request
+  proto._request = function (wire, index, hotswap) {
+    if (wire.type === 'webSeed' && wire.requests.length > 0 &&
+        this.pieces[index]?.getLongestRow().count < MIN_WEB_SEED_BLOCKS) return false
+    return request.call(this, wire, index, hotswap)
   }
 
   const onWire = proto._onWire
@@ -155,11 +194,69 @@ function patchTorrent (proto) {
   }
 }
 
+// The missing pieces that the player needs before anything else, see torrent-stream.js
+function getFocusPieces (torrent) {
+  const pieces = []
+  if (!torrent.focus) return pieces
+  for (let piece = torrent.focus.from; piece <= torrent.focus.to; piece++) {
+    if (!torrent.bitfield.get(piece)) pieces.push(piece)
+  }
+  return pieces
+}
+
 function rememberAttempts (connectAttempts, addr, attempts) {
   connectAttempts.delete(addr) // Move it to the end
   if (attempts > 0) connectAttempts.set(addr, attempts)
   if (connectAttempts.size > MAX_CONNECT_ATTEMPTS_ENTRIES) {
     connectAttempts.delete(connectAttempts.keys().next().value) // The oldest one
+  }
+}
+
+// WebTorrent asks a web seed for everything from the first available block to the end of the
+// piece, also for blocks in between that peers sent already, or were asked for. Then most data
+// is downloaded twice. Only ask for available blocks: (part of) the longest row of them.
+function patchPieces (proto) {
+  if (proto._isPatched) return
+  if (!/this\._cancellations\.pop/.test(proto.reserveRemaining) || !/this\._reservations = i/.test(proto.cancelRemaining)) {
+    throw new Error('webtorrent-patches.js does not match the installed version of torrent-piece')
+  }
+
+  proto._isPatched = true
+
+  // Returns the longest row of available blocks
+  proto.getLongestRow = function () {
+    const row = { first: -1, count: 0 }
+    if (!this.init()) return row
+    const available = [...this._cancellations].sort((a, b) => a - b)
+    for (let i = this._reservations; i < this._chunks; i++) available.push(i)
+    for (let start = 0, i = 1; i <= available.length; i++) {
+      if (available[i] === available[i - 1] + 1) continue
+      if (i - start > row.count) Object.assign(row, { first: available[start], count: i - start })
+      start = i
+    }
+    return row
+  }
+
+  // `maxRow` is set in torrent-rush.js
+  proto.reserveRemaining = function () {
+    const row = this.getLongestRow()
+    if (row.count === 0) return -1
+    const { first } = row
+    const count = Math.min(row.count, this.maxRow ?? MAX_WEB_SEED_BLOCKS)
+    this._cancellations = this._cancellations.filter(i => i < first || i >= first + count)
+    this._reservations = Math.max(this._reservations, first + count)
+    if (!this._rows) this._rows = new Map() // First block -> number of blocks
+    this._rows.set(first, count)
+    return first
+  }
+
+  proto.chunkLengthRemaining = function (i) {
+    return Math.min(this._rows.get(i) * this.constructor.BLOCK_LENGTH, this.length - this.chunkOffset(i))
+  }
+
+  proto.cancelRemaining = function (i) {
+    if (!this.init()) return
+    for (let j = i; j < i + this._rows.get(i); j++) this._cancellations.push(j)
   }
 }
 
@@ -174,14 +271,29 @@ function patchWebSeeds (proto) {
   proto._isPatched = true
 
   const httpRequest = proto.httpRequest
-  proto.httpRequest = function (...args) {
+  proto.httpRequest = function (piece, offset, length, cb) {
     const torrent = this._torrent
     if (!torrent._webSeedInfo) torrent._webSeedInfo = getWebSeedInfo(torrent)
     // It reads everything it needs from the torrent before it returns
     this._torrent = torrent._webSeedInfo
+
+    // WebTorrent goes on with requests that were cancelled. It doesn't have an option to stop
+    // them, but creates a signal for the timeout, also before it returns.
+    const controller = new AbortController()
+    const { timeout } = AbortSignal
+    AbortSignal.timeout = ms => AbortSignal.any([timeout.call(AbortSignal, ms), controller.signal])
+    const onCancel = (...request) => {
+      if (request[0] === piece && request[1] === offset) controller.abort()
+    }
+    this.on('cancel', onCancel)
     try {
-      return httpRequest.apply(this, args)
+      return httpRequest.call(this, piece, offset, length, (err, data) => {
+        this.removeListener('cancel', onCancel)
+        // After an error, WebTorrent doesn't use the web seed for this piece for a while
+        if (!controller.signal.aborted) cb(err, data)
+      })
     } finally {
+      AbortSignal.timeout = timeout
       this._torrent = torrent
     }
   }
@@ -254,7 +366,9 @@ function patchRequests (proto) {
     const { length } = this.requests
     request.apply(this, args)
     // It isn't added if the peer doesn't accept requests
-    if (this.requests.length > length) this.requests[length].order = order++
+    if (this.requests.length > length) {
+      Object.assign(this.requests[length], { order: order++, sentAt: performance.now() })
+    }
   }
 }
 

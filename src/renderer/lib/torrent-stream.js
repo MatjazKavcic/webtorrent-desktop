@@ -110,12 +110,17 @@ async function * readFile (file, start, end, background, signal) {
       }
       if (!background) markUrgent(piece)
       if (isMissing) {
+        const focus = { from: piece, to: Math.min(piece + numRush, lastPiece) }
         // Only at the first missing piece. After that, peers know what the player needs.
-        if (!background && !hasSwitched) switchToPlayerRanges(torrent)
-        hasSwitched = true
-        const stopRushing = background ? null : rushPieces(torrent, piece, Math.min(piece + numRush, lastPiece))
+        if (!background && !hasSwitched) {
+          switchToPlayerRanges(torrent)
+          torrent.focus = focus // See webtorrent-patches.js
+          hasSwitched = true
+        }
+        const stopRushing = background ? null : rushPieces(torrent, focus.from, focus.to)
         const isThere = await waitForPiece(torrent, piece, signal)
         stopRushing?.()
+        if (torrent.focus === focus) torrent.focus = null
         if (!isThere) return
       }
 

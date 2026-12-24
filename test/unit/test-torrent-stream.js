@@ -18,6 +18,7 @@ function createTorrent (pieces) {
     bitfield: { get: i => present.has(i) },
     selections: [],
     wires: [],
+    pieces: Array.from({ length: 10 }, () => ({ getLongestRow: () => ({ first: 0, count: 4 }) })),
     urgent: null,
     critical: (from, to) => { torrent.urgent = [from, to] },
     _select: (from, to, priority) => torrent.selections.push([from, to, priority]),
@@ -183,7 +184,7 @@ test('stream: peers stop sending the previous part when jumping', async t => {
   const stream = createFileStream(torrent.files[0], { start, end: 8999 })
   stream.resume()
   await tick()
-  t.deepEqual(torrent.wires.map(getPieces), [[6], [7], [1]])
+  t.deepEqual(torrent.wires.map(getPieces), [[6], [7], []])
   stream.destroy()
   await tick()
 
@@ -273,6 +274,62 @@ test('stream: peers switch when the player gets to the first missing piece', asy
   await tick()
   t.deepEqual(torrent.wires.map(getPieces), [[8], [0]], 'except those that have nothing it needs')
   stream.destroy()
+})
+
+test('stream: web seeds get as much of a piece as they can send in the same time', async t => {
+  const torrent = createTorrent([])
+  const requests = []
+  torrent.wires = [createWire([], 1e6), createWire([], 3e6, 'webSeed')]
+  torrent._request = (wire, piece) => {
+    if (piece === 5 && wire.type === 'webSeed') requests.push(torrent.pieces[piece].maxRow)
+    return false
+  }
+  const start = () => {
+    const stream = createFileStream(torrent.files[0], { start: 5 * PIECE_LENGTH - 500, end: 8999 })
+    stream.resume()
+    return stream
+  }
+  const stream = start()
+  await tick()
+  t.deepEqual(requests, [3], '3 of 4 blocks')
+  t.equal(torrent.pieces[5].maxRow, null)
+  stream.destroy()
+
+  torrent.wires = [createWire([], 0, 'webSeed')]
+  const stream2 = start()
+  await tick()
+  t.deepEqual(requests, [3], 'nothing if the speeds are not known')
+  stream2.destroy()
+})
+
+test('stream: only the first missing piece comes before anything else', async t => {
+  const torrent = createTorrent([])
+  torrent.pieceLength = 2 * MB
+  Object.assign(torrent.files[0], { offset: 0, length: 20 * MB })
+  torrent.store.get = (piece, { length }, cb) => process.nextTick(cb, null, Buffer.alloc(length))
+
+  const preview = createFileStream(torrent.files[0], { start: 0, end: 20 * MB - 1, background: true })
+  preview.resume()
+  await tick()
+  t.notOk(torrent.focus, 'not for previews')
+  preview.destroy()
+
+  const stream = createFileStream(torrent.files[0], { start: 0, end: 20 * MB - 1 })
+  stream.resume()
+  await tick()
+  t.deepEqual(torrent.focus, { from: 0, to: 1 })
+  torrent.receive(0)
+  await tick()
+  t.equal(torrent.focus, null, 'the first piece is there')
+  stream.destroy()
+
+  const stream2 = createFileStream(torrent.files[0], { start: 10 * MB, end: 20 * MB - 1 })
+  stream2.resume()
+  await tick()
+  t.deepEqual(torrent.focus, { from: 5, to: 6 })
+  stream2.destroy()
+  await tick()
+  t.equal(torrent.focus, null, 'the player does not need it anymore')
 })
 
 test('stream: posters of other videos wait for the player', async t => {

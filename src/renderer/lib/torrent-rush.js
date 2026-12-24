@@ -2,13 +2,14 @@
  * Gets the pieces that the player is waiting for as soon as possible, by choosing which
  * peer sends what. Needs the properties that webtorrent-patches.js adds to requests.
  */
+const {
+  BLOCK_BYTES, cancelRequest, getBlocksPerSecond, getSecondsForNext, getSortedRequests, isMuchSooner
+} = require('./peer-speed')
+
 module.exports = {
   cancelOtherRequests,
   rushPieces
 }
-
-// Peers send pieces in blocks of this size
-const BLOCK_BYTES = 16 * 1024
 
 // Check this often if another peer can send something sooner
 const RUSH_INTERVAL = 200 // ms
@@ -30,7 +31,6 @@ function cancelOtherRequests (torrent, ranges) {
   }
 
   for (const wire of torrent.wires) {
-    if (wire.type === 'webSeed') continue // Can't cancel its requests
     if (!missing.some(piece => wire.peerPieces.get(piece))) continue
     wire.requests
       .filter(({ piece }) => !ranges.some(({ from, to }) => piece >= from && piece <= to))
@@ -52,8 +52,8 @@ function rushPieces (torrent, firstPiece, lastPiece) {
       .map(wire => createPeer(wire, firstPiece, lastPiece))
     for (let piece = firstPiece; piece <= lastPiece; piece++) {
       if (torrent.bitfield.get(piece)) continue
-      const peersWithPiece = peers.filter(({ wire, releasedPieces }) =>
-        wire.peerPieces.get(piece) && !releasedPieces.has(piece))
+      const peersWithPiece = peers.filter(({ wire }) => wire.peerPieces.get(piece))
+      requestFromWebSeeds(torrent, piece, peersWithPiece)
       requestFreeBlocks(torrent, piece, peersWithPiece)
       replaceSlowRequests(torrent, piece, peersWithPiece)
     }
@@ -65,7 +65,7 @@ function rushPieces (torrent, firstPiece, lastPiece) {
 
 function createPeer (wire, firstPiece, lastPiece) {
   const speed = wire.downloadSpeed()
-  const blocksPerSecond = Math.max(speed, 1) / BLOCK_BYTES
+  const blocksPerSecond = getBlocksPerSecond(wire)
   const { reqq } = wire.peerExtendedHandshake || {}
   const maxRequests = Math.min(
     2 + Math.ceil(MAX_QUEUE_SECONDS * speed / BLOCK_BYTES), // The same as in WebTorrent
@@ -74,18 +74,33 @@ function createPeer (wire, firstPiece, lastPiece) {
 
   // What this peer was already asked for, by piece
   const requests = new Map()
-  // Pieces that it may still send blocks of, although other peers can be asked for them too.
-  // Don't ask this peer for the same blocks again.
-  const releasedPieces = new Set()
-  const sorted = [...wire.requests].sort((a, b) => a.order - b.order)
-  sorted.forEach((request, i) => {
+  getSortedRequests(wire).forEach((request, i) => {
     const { piece } = request
     if (piece < firstPiece || piece > lastPiece) return
-    if (request.isReleased) return releasedPieces.add(piece)
     if (!requests.has(piece)) requests.set(piece, [])
     requests.get(piece).push({ request, seconds: (i + 1) / blocksPerSecond })
   })
-  return { wire, blocksPerSecond, maxRequests, requests, releasedPieces }
+  return { wire, blocksPerSecond, maxRequests, requests }
+}
+
+// Gives web seeds as much of the piece as they can send in the same time as all peers together
+// need for the rest
+function requestFromWebSeeds (torrent, piece, peers) {
+  const webSeeds = torrent.wires.filter(wire =>
+    wire.type === 'webSeed' && !wire.destroyed && !wire.peerChoking && wire.peerPieces.get(piece))
+  if (webSeeds.length === 0) return
+  const totalSpeed = [...webSeeds, ...peers.map(({ wire }) => wire)]
+    .reduce((sum, wire) => sum + wire.downloadSpeed(), 0)
+  if (totalSpeed === 0) return
+
+  const pieceState = torrent.pieces[piece]
+  const { count } = pieceState.getLongestRow()
+  for (const wire of webSeeds) {
+    // See webtorrent-patches.js
+    pieceState.maxRow = Math.floor(count * wire.downloadSpeed() / totalSpeed)
+    if (pieceState.maxRow > 0) torrent._request(wire, piece, false)
+  }
+  pieceState.maxRow = null
 }
 
 function requestFreeBlocks (torrent, piece, peers) {
@@ -104,8 +119,7 @@ function replaceSlowRequests (torrent, piece, peers) {
 
   for (const { peer, request, seconds } of requests) {
     const soonest = getSoonest(peers)
-    // The peer may have sent part of the block already, so it must be worth it
-    if (!soonest || soonest === peer || seconds < 2 * getSecondsForNext(soonest) + 0.2) return
+    if (!soonest || soonest === peer || !isMuchSooner(getSeconds(soonest), seconds)) return
     cancelRequest(peer.wire, request)
     // This gets the block that was just cancelled
     if (!torrent._request(soonest.wire, piece, false)) return
@@ -117,16 +131,11 @@ function getSoonest (peers) {
   let soonest = null
   for (const peer of peers) {
     if (peer.wire.requests.length >= peer.maxRequests) continue
-    if (!soonest || getSecondsForNext(peer) < getSecondsForNext(soonest)) soonest = peer
+    if (!soonest || getSeconds(peer) < getSeconds(soonest)) soonest = peer
   }
   return soonest
 }
 
-function getSecondsForNext ({ wire, blocksPerSecond }) {
-  return (wire.requests.length + 1) / blocksPerSecond
-}
-
-// This also makes the block available for other peers
-function cancelRequest (wire, { piece, offset, length }) {
-  wire.cancel(piece, offset, length)
+function getSeconds ({ wire, blocksPerSecond }) {
+  return getSecondsForNext(wire, blocksPerSecond)
 }

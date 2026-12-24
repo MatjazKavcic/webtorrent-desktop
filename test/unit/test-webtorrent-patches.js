@@ -176,43 +176,131 @@ test('encryption: peers can connect, each with its own key', async t => {
   t.equal(new Set(publicKeys).size, 3, 'keys differ')
 })
 
-test('requests: a slow peer that fails later does not cause a second download', async t => {
+test('web seeds: stop when a request is cancelled', async t => {
+  await loadWebTorrent()
+  const { default: WebConn } = await import('webtorrent/lib/webconn.js')
+  const http = require('http')
+  let onClose
+  const isClosed = new Promise(resolve => { onClose = resolve })
+  const server = http.createServer((req, res) => {
+    res.write('a')
+    res.on('close', onClose)
+    conn.emit('cancel', 1, 0, 2)
+    conn.emit('cancel', 0, 0, 2)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.teardown(() => server.close())
+
+  const conn = Object.assign(Object.create(WebConn.prototype), {
+    url: `http://127.0.0.1:${server.address().port}/`,
+    _torrent: { path: '/x', pieceLength: 2, files: [{ path: 'a', offset: 0, length: 4 }] }
+  })
+  const { timeout } = AbortSignal
+  conn.httpRequest(0, 0, 2, () => t.fail('an error would disable the web seed for a while'))
+  t.equal(AbortSignal.timeout, timeout)
+  await isClosed
+  await new Promise(resolve => setTimeout(resolve, 20))
+  t.equal(conn.listenerCount('cancel'), 0)
+})
+
+test('web seeds: only get blocks that are available', async t => {
+  await loadWebTorrent()
+  const { default: Piece } = await import('torrent-piece')
+  const BLOCK = Piece.BLOCK_LENGTH
+  const piece = new Piece(9 * BLOCK + 1)
+
+  for (let i = 0; i < 5; i++) t.equal(piece.reserve(), i)
+  piece.cancel(1)
+  piece.cancel(4)
+  t.deepEqual(piece.getLongestRow(), { first: 4, count: 6 })
+
+  piece.maxRow = 2
+  t.equal(piece.reserveRemaining(), 4)
+  t.equal(piece.chunkLengthRemaining(4), 2 * BLOCK)
+  piece.maxRow = null
+  t.equal(piece.reserveRemaining(), 6)
+  t.equal(piece.chunkLengthRemaining(6), 3 * BLOCK + 1, 'the last block is shorter')
+  t.equal(piece.reserveRemaining(), 1)
+  t.equal(piece.chunkLengthRemaining(1), BLOCK)
+  t.equal(piece.reserveRemaining(), -1)
+  t.equal(piece.reserve(), -1)
+
+  piece.cancelRemaining(6)
+  t.deepEqual(piece.getLongestRow(), { first: 6, count: 4 })
+  piece.set(0, new Uint8Array(4 * BLOCK))
+  piece.set(4, new Uint8Array(2 * BLOCK))
+  t.equal(piece.reserveRemaining(), 6)
+  t.ok(piece.set(6, new Uint8Array(3 * BLOCK + 1)), 'complete')
+  t.equal(piece.flush().length, piece.length)
+
+  t.equal(new Piece(100 * BLOCK).reserveRemaining(), 0)
+  const large = new Piece(100 * BLOCK)
+  large.reserveRemaining()
+  t.equal(large.chunkLengthRemaining(0), MB, 'at most 1 MB')
+})
+
+// Returns a torrent with one piece that has a single block, and a function that creates peers
+async function createSmallTorrent () {
+  const { default: Wire } = await import('bittorrent-protocol')
+  const { default: Piece } = await import('torrent-piece')
   const torrent = await createTorrent({
     destroyed: false,
     ready: true,
     bitfield: { get: () => false },
+    pieces: [new Piece(16384)],
     _reservations: [],
     _debug: () => {},
     _update: () => {}
   })
-  const { default: Wire } = await import('bittorrent-protocol')
-  // A stand-in for a piece with a single block
-  let isFree = true
-  torrent.pieces = [{
-    reserve: () => {
-      if (!isFree) return -1
-      isFree = false
-      return 0
-    },
-    cancel: () => { isFree = true },
-    chunkOffset: () => 0,
-    chunkLength: () => 16384
-  }]
-
-  const [slow, fast] = [1024, MB].map(speed => {
-    const wire = new Wire('tcpOutgoing')
+  const createWire = (speed, type = 'tcpOutgoing') => {
+    const wire = new Wire(type)
     wire.peerChoking = false
+    wire.downloaded = speed
     wire.downloadSpeed = () => speed
     return wire
-  })
+  }
+  return { torrent, createWire }
+}
+
+test('requests: a fast peer takes the block of a slow one, which stops', async t => {
+  const { torrent, createWire } = await createSmallTorrent()
+  const [slow, medium, fast] = [1024, 1536, MB].map(speed => createWire(speed))
   t.ok(torrent._request(slow, 0, false))
   t.ok(Number.isInteger(slow.requests[0].order), 'requests are numbered')
-  t.ok(torrent._request(fast, 0, true), 'the fast peer takes the block')
-  t.ok(slow.requests[0].isReleased, 'the slow request is marked')
+  t.notOk(torrent._request(medium, 0, true), 'not much faster')
+  t.notOk(torrent._request(createWire(MB, 'webSeed'), 0, true), 'not for web seeds')
 
-  slow._onChoke()
-  t.equal(slow.requests.length, 0)
-  t.notOk(torrent._request(fast, 0, false), 'the block is still reserved')
-  slow.destroy()
-  fast.destroy()
+  t.ok(torrent._request(fast, 0, true))
+  t.deepEqual([slow, fast].map(wire => wire.requests.length), [0, 1])
+  t.equal(torrent.pieces[0].reserve(), -1, 'the block is reserved once')
+  t.notOk(torrent._request(slow, 0, true), 'the slow peer does not get it back')
+})
+
+test('requests: new peers get some time', async t => {
+  const { torrent, createWire } = await createSmallTorrent()
+  const [newPeer, fast] = [0, MB].map(speed => createWire(speed))
+  t.ok(torrent._request(newPeer, 0, false))
+  t.notOk(torrent._request(fast, 0, true))
+  newPeer.requests[0].sentAt -= 2000
+  t.ok(torrent._request(fast, 0, true))
+})
+
+test('requests: peers only get what the player needs first', async t => {
+  const torrent = await createTorrent({
+    focus: { from: 1, to: 2 },
+    bitfield: { get: piece => piece === 1 },
+    _debug: () => {}
+  })
+  let requests = []
+  torrent._request = (wire, piece) => {
+    requests.push(piece)
+    return requests.length < 3
+  }
+  const wire = { peerChoking: false, peerPieces: { get: () => true } }
+  torrent._updateWire(wire)
+  t.deepEqual(requests, [2, 2, 2])
+
+  requests = []
+  torrent._updateWire({ ...wire, peerChoking: true })
+  t.deepEqual(requests, [])
 })

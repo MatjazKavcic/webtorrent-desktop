@@ -22,14 +22,14 @@ class FolderWatcher {
     this.torrentsFolderPath = torrentsFolderPath
     if (!torrentsFolderPath) return
 
-    const glob = `${torrentsFolderPath}/**/*.torrent`
-    log('Folder Watcher: watching: ', glob)
+    log('Folder Watcher: watching: ', torrentsFolderPath)
 
     const options = {
       ignoreInitial: true,
+      ignored: (path, stats) => !!stats && stats.isFile() && !path.endsWith('.torrent'),
       awaitWriteFinish: true
     }
-    this.watcher = chokidar.watch(glob, options)
+    this.watcher = chokidar.watch(torrentsFolderPath, options)
     this.watcher
       .on('add', (path) => {
         log('Folder Watcher: added torrent: ', path)

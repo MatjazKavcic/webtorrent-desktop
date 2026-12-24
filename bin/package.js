@@ -5,12 +5,11 @@
  */
 
 const cp = require('child_process')
-const electronPackager = require('electron-packager')
 const fs = require('fs')
 const minimist = require('minimist')
 const os = require('os')
 const path = require('path')
-const rimraf = require('rimraf')
+const { rimraf } = require('rimraf')
 const series = require('run-series')
 const zip = require('cross-zip')
 
@@ -35,6 +34,12 @@ const argv = minimist(process.argv.slice(2), {
     'package'
   ]
 })
+
+// Load this only after node_modules has been replaced. It contains a native module, and
+// Windows can't delete that while it is in use.
+function packager (opts) {
+  return require('@electron/packager').packager(opts)
+}
 
 function build () {
   console.log('Installing node_modules...')
@@ -114,11 +119,9 @@ const all = {
   electronVersion: require('electron/package.json').version,
 
   afterExtract: [
-    function (extractPath, electronVersion, platform, arch, callback) {
-      if (pkg.codecPack && pkg.codecPack.enabled === false) return callback()
-      installCodecPackForElectronApp(extractPath, electronVersion, platform, arch)
-        .then(() => callback())
-        .catch(callback)
+    async function ({ buildPath, electronVersion, platform, arch }) {
+      if (pkg.codecPack && pkg.codecPack.enabled === false) return
+      await installCodecPackForElectronApp(buildPath, electronVersion, platform, arch)
     }
   ]
 }
@@ -194,7 +197,7 @@ function buildDarwin (cb) {
   const plist = require('plist')
 
   console.log('Mac: Packaging electron...')
-  electronPackager(Object.assign({}, all, darwin)).then(function (buildPath) {
+  packager(Object.assign({}, all, darwin)).then(function (buildPath) {
     console.log('Mac: Packaged electron. ' + buildPath)
 
     const appPath = path.join(buildPath[0], config.APP_NAME + '.app')
@@ -275,8 +278,8 @@ function buildDarwin (cb) {
     }
 
     function signApp (cb) {
-      const sign = require('electron-osx-sign')
-      const { notarize } = require('electron-notarize')
+      const { sign } = require('@electron/osx-sign')
+      const { notarize } = require('@electron/notarize')
 
       /*
        * Sign the app with Apple Developer ID certificates. We sign the app for 2 reasons:
@@ -292,30 +295,30 @@ function buildDarwin (cb) {
        *   - Membership in the Apple Developer Program
        */
       const signOpts = {
-        verbose: true,
         app: appPath,
         platform: 'darwin',
         identity: 'Developer ID Application: WebTorrent, LLC (5MAMC8G3L8)',
-        hardenedRuntime: true,
-        entitlements: path.join(config.ROOT_PATH, 'bin', 'darwin-entitlements.plist'),
-        'entitlements-inherit': path.join(config.ROOT_PATH, 'bin', 'darwin-entitlements.plist'),
-        'signature-flags': 'library'
+        optionsForFile: () => ({
+          hardenedRuntime: true,
+          entitlements: path.join(config.ROOT_PATH, 'bin', 'darwin-entitlements.plist'),
+          signatureFlags: 'library'
+        })
       }
 
       const notarizeOpts = {
-        appBundleId: darwin.appBundleId,
         appPath,
-        appleId: 'feross@feross.org',
-        appleIdPassword: '@keychain:AC_PASSWORD'
+        // Create it with: xcrun notarytool store-credentials AC_PASSWORD
+        keychainProfile: 'AC_PASSWORD'
       }
 
       console.log('Mac: Signing app...')
-      sign(signOpts, function (err) {
-        if (err) return cb(err)
-        console.log('Mac: Signed app.')
-
-        console.log('Mac: Notarizing app...')
-        notarize(notarizeOpts).then(
+      sign(signOpts)
+        .then(function () {
+          console.log('Mac: Signed app.')
+          console.log('Mac: Notarizing app...')
+          return notarize(notarizeOpts)
+        })
+        .then(
           function () {
             console.log('Mac: Notarized app.')
             cb(null)
@@ -323,7 +326,6 @@ function buildDarwin (cb) {
           function (err) {
             cb(err)
           })
-      })
     }
 
     function pack (cb) {
@@ -407,7 +409,7 @@ function buildWin32 (cb) {
     CERT_PATH = path.join(os.homedir(), 'Desktop')
   }
 
-  electronPackager(Object.assign({}, all, win32)).then(function (buildPath) {
+  packager(Object.assign({}, all, win32)).then(function (buildPath) {
     console.log('Windows: Packaged electron. ' + buildPath)
 
     let signWithParams
@@ -498,10 +500,12 @@ function buildWin32 (cb) {
 
       const inPath = path.join(DIST_PATH, path.basename(filesPath))
       const outPath = path.join(DIST_PATH, BUILD_NAME + '-win.zip')
-      zip.zipSync(inPath, outPath)
-
-      console.log('Windows: Created portable app.')
-      cb(null)
+      // On Windows, zipSync doesn't work with Node.js 26
+      zip.zip(inPath, outPath, function (err) {
+        if (err) return cb(err)
+        console.log('Windows: Created portable app.')
+        cb(null)
+      })
     }
   }).catch(function (err) {
     cb(err)
@@ -511,7 +515,7 @@ function buildWin32 (cb) {
 function buildLinux (cb) {
   console.log('Linux: Packaging electron...')
 
-  electronPackager(Object.assign({}, all, linux)).then(function (buildPath) {
+  packager(Object.assign({}, all, linux)).then(function (buildPath) {
     console.log('Linux: Packaged electron. ' + buildPath)
 
     const tasks = []
@@ -542,7 +546,7 @@ function buildLinux (cb) {
     // Create .deb file for Debian-based platforms
     console.log(`Linux: Creating ${destArch} deb...`)
 
-    const installer = require('electron-installer-debian')
+    const installer = require('electron-installer-debian').default
 
     const options = {
       src: filesPath + '/',
@@ -586,7 +590,7 @@ function buildLinux (cb) {
     // Create .rpm file for RedHat-based platforms
     console.log(`Linux: Creating ${destArch} rpm...`)
 
-    const installer = require('electron-installer-redhat')
+    const installer = require('electron-installer-redhat').default
 
     const options = {
       src: filesPath + '/',
@@ -625,7 +629,9 @@ function buildLinux (cb) {
 }
 
 function printDone (err) {
-  if (err) console.error(err.message || err)
+  if (!err) return
+  console.error(err.message || err)
+  process.exitCode = 1
 }
 
 /*

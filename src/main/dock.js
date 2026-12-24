@@ -31,8 +31,7 @@ function downloadFinished (path) {
  * Display a counter badge for the app. (Mac, Linux)
  */
 function setBadge (count) {
-  if (process.platform === 'darwin' ||
-      (process.platform === 'linux' && app.isUnityRunning())) {
+  if (process.platform === 'darwin' || process.platform === 'linux') {
     log(`setBadge: ${count}`)
     app.badgeCount = Number(count)
   }

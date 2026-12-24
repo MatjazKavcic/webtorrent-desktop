@@ -10,7 +10,9 @@
 const fs = require('fs')
 const https = require('https')
 const path = require('path')
-const { execSync } = require('child_process')
+const { execFileSync, execSync } = require('child_process')
+
+const getTargetArch = require('./target-arch')
 
 const ROOT = path.join(__dirname, '..')
 const pkg = require(path.join(ROOT, 'package.json'))
@@ -21,7 +23,8 @@ const RELEASE_BASE =
 // Electron major -> nwjs-ffmpeg-prebuilt tag (NW.js version with matching Chromium)
 const ELECTRON_FFMPEG_TAG = {
   27: '0.81.0',
-  39: '0.105.0'
+  39: '0.105.0',
+  45: '0.119.2'
 }
 
 function resolveTag (electronVersion) {
@@ -55,7 +58,7 @@ function main () {
     return
   }
 
-  installCodecPack(distDir, tag, electronVersion)
+  installCodecPack(distDir, tag, electronVersion, process.platform, getTargetArch())
     .catch(err => {
       console.error('Codec pack: install failed:', err.message)
       process.exitCode = 1
@@ -63,7 +66,7 @@ function main () {
 }
 
 // platform/arch are the *target* (they differ from the host when packaging for other platforms)
-function installCodecPack (distDir, tag, electronVersion, platform = process.platform, arch = process.arch) {
+function installCodecPack (distDir, tag, electronVersion, platform, arch) {
   const platformKey = getPlatformKey(platform, arch)
   if (!platformKey) {
     console.warn(`Codec pack: unsupported platform ${platform}/${arch}, keeping stock FFmpeg`)
@@ -163,10 +166,10 @@ function download (url, dest) {
 
 function extractZip (zipPath, destDir) {
   if (process.platform === 'win32') {
-    execSync(
-      `powershell -NoProfile -Command "Expand-Archive -Path '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force"`,
-      { stdio: 'inherit' }
-    )
+    // Comes with Windows 10 and later. Use the full path: Git has a tar without zip support.
+    const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+    fs.mkdirSync(destDir, { recursive: true })
+    execFileSync(tar, ['-xf', zipPath, '-C', destDir], { stdio: 'inherit' })
     return
   }
   execSync(`unzip -o "${zipPath}" -d "${destDir}"`, { stdio: 'inherit' })

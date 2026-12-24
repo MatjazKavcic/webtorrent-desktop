@@ -1,0 +1,8 @@
+{
+  "name": "filename-reserved-regex",
+  "description": "Matches characters that the operating system doesn't allow in file names",
+  "version": "4.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./index.js"
+}

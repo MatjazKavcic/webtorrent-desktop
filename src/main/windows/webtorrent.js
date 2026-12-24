@@ -53,7 +53,8 @@ function show () {
 }
 
 function send (...args) {
-  if (!webtorrent.win) return
+  // Other processes can still send messages while the app quits
+  if (!webtorrent.win || webtorrent.win.isDestroyed()) return
   webtorrent.win.send(...args)
 }
 

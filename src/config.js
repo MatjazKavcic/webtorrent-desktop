@@ -1,4 +1,4 @@
-const appConfig = require('application-config')('WebTorrent')
+const appConfig = require('application-config').default('WebTorrent')
 const path = require('path')
 const { app } = require('electron')
 const arch = require('arch')
@@ -13,6 +13,13 @@ const PORTABLE_PATH = IS_TEST
   : path.join(path.dirname(process.execPath), 'Portable Settings')
 const IS_PRODUCTION = isProduction()
 const IS_PORTABLE = isPortable()
+
+// On Windows, the torrent list used to be in the folder that the app is installed in. The
+// installer deletes that folder. See `src/main/move-config.js`.
+const OLD_CONFIG_PATH = process.platform === 'win32' && !IS_PORTABLE
+  ? path.dirname(appConfig.filePath)
+  : null
+let configPath = null
 
 const UI_HEADER_HEIGHT = 38
 const UI_TORRENT_HEIGHT = 100
@@ -31,7 +38,12 @@ module.exports = {
   APP_VERSION,
   APP_WINDOW_TITLE: APP_NAME,
 
-  CONFIG_PATH: getConfigPath(),
+  // These are getters, since the main process first has to move the files from the old folder
+  get CONFIG_PATH () { return getConfigPath() },
+  get POSTER_PATH () { return path.join(getConfigPath(), 'Posters') },
+  get TORRENT_PATH () { return path.join(getConfigPath(), 'Torrents') },
+  NEW_CONFIG_PATH: getNewConfigPath(),
+  OLD_CONFIG_PATH,
 
   DEFAULT_TORRENTS: [
     {
@@ -82,12 +94,10 @@ module.exports = {
   IS_PRODUCTION,
   IS_TEST,
 
-  OS_SYSARCH: arch() === 'x64' ? 'x64' : 'ia32',
+  OS_SYSARCH: arch() === 'x86' ? 'ia32' : 'x64', // The update server knows only these two
 
-  POSTER_PATH: path.join(getConfigPath(), 'Posters'),
   ROOT_PATH: path.join(__dirname, '..'),
   STATIC_PATH: path.join(__dirname, '..', 'static'),
-  TORRENT_PATH: path.join(getConfigPath(), 'Torrents'),
 
   WINDOW_ABOUT: 'file://' + path.join(__dirname, '..', 'static', 'about.html'),
   WINDOW_MAIN: 'file://' + path.join(__dirname, '..', 'static', 'main.html'),
@@ -105,16 +115,32 @@ module.exports = {
 }
 
 function getConfigPath () {
+  if (!configPath) {
+    const fs = require('fs')
+    // Unlike `existsSync`, this throws if the file exists but can't be accessed. Otherwise,
+    // the app would start with a new torrent list.
+    const hasConfig = folder =>
+      fs.statSync(path.join(folder, 'config.json'), { throwIfNoEntry: false })
+    const newPath = getNewConfigPath()
+    // Keep using the old folder if the files haven't been moved
+    const useOldPath = OLD_CONFIG_PATH && !hasConfig(newPath) && hasConfig(OLD_CONFIG_PATH)
+    configPath = useOldPath ? OLD_CONFIG_PATH : newPath
+  }
+  return configPath
+}
+
+function getNewConfigPath () {
   if (IS_PORTABLE) {
     return PORTABLE_PATH
   } else {
-    return path.dirname(appConfig.filePath)
+    // Next to the old folder, and not in %APPDATA%, which several computers can share
+    return path.dirname(appConfig.filePath) + (OLD_CONFIG_PATH ? ' Data' : '')
   }
 }
 
 function getDefaultDownloadPath () {
   if (IS_PORTABLE) {
-    return path.join(getConfigPath(), 'Downloads')
+    return path.join(PORTABLE_PATH, 'Downloads')
   } else {
     return getPath('downloads')
   }

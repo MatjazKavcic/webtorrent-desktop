@@ -17,6 +17,8 @@ const http = require('http')
 
 const config = require('../../config')
 const { CastingError } = require('./errors')
+const getLocalAddress = require('./local-address')
+const multicast = require('./multicast')
 
 // Lazy load these for a ~300ms improvement in startup time
 let airplayer, chromecasts, dlnacasts
@@ -29,6 +31,9 @@ let update
 
 // setInterval() for updating cast status
 let statusInterval = null
+
+// Changes whenever the user starts or stops casting
+let currentAttempt = null
 
 // Start looking for cast devices on the local network
 function init (appState, callback) {
@@ -43,6 +48,8 @@ function init (appState, callback) {
     state.devices.dlna = testPlayer('dlna')
     return
   }
+
+  multicast.init()
 
   // Load modules, scan the network for devices
   airplayer = require('airplayer')()
@@ -434,14 +441,33 @@ function toggleMenu (location) {
 
 function selectDevice (index) {
   const { location, devices } = state.devices.castMenu
+  if (!state.server) {
+    state.errors.push({
+      time: new Date().getTime(),
+      message: 'Please wait until the video has loaded'
+    })
+    return update()
+  }
 
   // Start casting
   const player = getPlayer(location)
+  const server = state.server
+  const attempt = currentAttempt = { player }
   player.device = devices[index]
-  player.open()
+  getLocalAddress(player.device.host, address => {
+    // Did the user stop casting or close the player in the meantime?
+    if (currentAttempt !== attempt || state.server !== server) return
 
-  // Poll the casting device's status every few seconds
-  startStatusInterval()
+    // Another device may be in another network, so keep the original address
+    if (!server.defaultAddress) server.defaultAddress = server.networkAddress
+    const newAddress = address || server.defaultAddress
+    server.networkURL = server.networkURL.replace(server.networkAddress, newAddress)
+    server.networkAddress = newAddress
+    player.open()
+
+    // Poll the casting device's status every few seconds
+    startStatusInterval()
+  })
 
   // Show the Connecting... screen
   state.devices.castMenu = null
@@ -452,11 +478,13 @@ function selectDevice (index) {
 
 // Stops casting, move video back to local screen
 function stop () {
+  currentAttempt = null
   const player = getPlayer()
   if (player) {
     player.stop(() => {
-      player.device = null
-      stoppedCasting()
+      // The user may have started casting again already
+      if (!currentAttempt || currentAttempt.player !== player) player.device = null
+      if (!currentAttempt) stoppedCasting()
     })
     clearInterval(statusInterval)
   } else {

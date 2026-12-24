@@ -58,11 +58,16 @@ $ cd webtorrent-desktop
 $ npm install
 ```
 
+This needs Node.js 22.18 or later (22.x), or 24.11 or later.
+
 ### Run the app
 
 ```
 $ npm start
 ```
+
+This also installs the dependencies if they are missing or outdated, for example after
+switching to another branch.
 
 ### Watch the code
 
@@ -72,10 +77,18 @@ Restart the app automatically every time code changes. Useful during development
 $ npm run watch
 ```
 
-### Run linters
+### Run linters and unit tests
 
 ```
 $ npm test
+```
+
+### Run the smoke test
+
+Starts the app with a temporary config, and checks that it plays a video.
+
+```
+$ npm run test-smoke
 ```
 
 ### Run integration tests

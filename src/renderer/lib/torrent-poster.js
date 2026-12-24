@@ -3,6 +3,7 @@ module.exports = torrentPoster
 const captureFrame = require('capture-frame')
 const path = require('path')
 
+const createTorrentServer = require('./torrent-server')
 const mediaExtensions = require('./media-extensions')
 
 const msgNoSuitablePoster = 'Cannot generate a poster from any files in the torrent'
@@ -123,7 +124,7 @@ function torrentPosterFromAudio (torrent, cb) {
   })
 
   const extname = path.extname(bestCover.file.name)
-  bestCover.file.getBuffer((err, buf) => cb(err, buf, extname))
+  getBuffer(bestCover.file, extname, cb)
 }
 
 function torrentPosterFromVideo (torrent, cb) {
@@ -131,7 +132,7 @@ function torrentPosterFromVideo (torrent, cb) {
 
   const index = torrent.files.indexOf(file)
 
-  const server = torrent.createServer(0)
+  const server = createTorrentServer(torrent, { background: true })
   server.listen(0, onListening)
 
   function onListening () {
@@ -178,5 +179,9 @@ function torrentPosterFromImage (torrent, cb) {
 
 function extractPoster (file, cb) {
   const extname = path.extname(file.name)
-  file.getBuffer((err, buf) => cb(err, buf, extname))
+  getBuffer(file, extname, cb)
+}
+
+function getBuffer (file, extname, cb) {
+  file.arrayBuffer().then(buf => cb(null, Buffer.from(buf), extname), cb)
 }

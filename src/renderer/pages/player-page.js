@@ -52,7 +52,8 @@ function renderMedia (state) {
   // Unfortunately, play/pause can't be done just by modifying HTML.
   // Instead, grab the DOM node and play/pause it if necessary
   // Get the <video> or <audio> tag
-  const mediaElement = document.querySelector(state.playing.type)
+  // Not the preview, which is the only video on the page right after casting
+  const mediaElement = document.querySelector(`${state.playing.type}:not(#preview)`)
   if (mediaElement !== null) {
     if (navigator.mediaSession.metadata === null && mediaElement.played.length !== 0) {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -258,7 +259,8 @@ function renderMedia (state) {
 
   function isAudioDecoding (mediaElement) {
     if (mediaElement.webkitAudioDecodedByteCount > 0) return true
-    return mediaElement.readyState >= HTMLMediaElement.HAVE_ENOUGH_DATA
+    // Nothing may be decoded yet, but without a decoder it doesn't get to this state
+    return mediaElement.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA
   }
 
   function onEnded () {
@@ -933,6 +935,8 @@ function renderPreview (state) {
   // while avoiding falling off the left or right edges
   const xPos = Math.min(Math.max(previewXCoord - (width / 2), 5), windowWidth - width - 5)
 
+  const localURL = Playlist.getCurrentLocalURL(state) // Empty until the server runs
+
   return (
     <div
       key='preview' style={{
@@ -944,7 +948,7 @@ function renderPreview (state) {
     >
       <div style={{ width, height, backgroundColor: 'black' }}>
         <video
-          src={Playlist.getCurrentLocalURL(state)}
+          src={localURL && localURL + '?background'}
           id='preview'
           style={{ border: '1px solid lightgrey', borderRadius: 2 }}
         />

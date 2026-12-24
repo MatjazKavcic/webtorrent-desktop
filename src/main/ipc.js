@@ -3,7 +3,7 @@ module.exports = {
   setModule
 }
 
-const { app, ipcMain } = require('electron')
+const { app, clipboard, ipcMain } = require('electron')
 
 const log = require('./log')
 const menu = require('./menu')
@@ -35,6 +35,13 @@ function init () {
       log('webtorrent: sent queued %s', message.name)
     })
   })
+
+  /**
+   * Clipboard
+   */
+
+  ipcMain.handle('readClipboard', () => clipboard.readText())
+  ipcMain.handle('writeClipboard', (e, text) => clipboard.writeText(text))
 
   /**
    * Dialog

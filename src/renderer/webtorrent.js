@@ -3,17 +3,19 @@
 console.time('init')
 
 const crypto = require('crypto')
-const util = require('util')
 const { ipcRenderer } = require('electron')
 const fs = require('fs')
-const mm = require('music-metadata')
 const networkAddress = require('network-address')
 const path = require('path')
-const WebTorrent = require('webtorrent')
 
 const config = require('../config')
+const { setDownloadOrder } = require('./lib/download-order')
 const { TorrentKeyNotFoundError } = require('./lib/errors')
+const createTorrentServer = require('./lib/torrent-server')
 const torrentPoster = require('./lib/torrent-poster')
+const TorrentProgress = require('./lib/torrent-progress')
+const { createFileStream } = require('./lib/torrent-stream')
+const { loadWebTorrent } = require('./lib/webtorrent-patches')
 
 /**
  * WebTorrent version.
@@ -46,17 +48,28 @@ const PEER_ID = Buffer.from(VERSION_PREFIX + crypto.randomBytes(9).toString('bas
 
 // Connect to the WebTorrent and BitTorrent networks. WebTorrent Desktop is a hybrid
 // client, as explained here: https://webtorrent.io/faq
-let client = window.client = new WebTorrent({ peerId: PEER_ID })
+let client = null
+let WebTorrent = null
 
 // WebTorrent-to-HTTP streaming sever
 let server = null
 
-// Used for diffing, so we only send progress updates when necessary
-let prevProgress = null
+// What the user is watching or listening to: { infoHash, fileIndex }
+let watching = null
 
-init()
+const torrentProgress = new TorrentProgress()
 
-function init () {
+window.addEventListener('error', (e) => sendUncaughtError(e.error || e), true)
+
+// Peers to connect to, for each torrent. WebTorrent's default is 55, which is slow if many
+// of them are.
+const MAX_PEERS = 100
+
+init().catch(sendUncaughtError)
+
+async function init () {
+  WebTorrent = await loadWebTorrent()
+  client = window.client = new WebTorrent({ peerId: PEER_ID, maxConns: MAX_PEERS })
   listenToClientEvents()
 
   ipcRenderer.on('wt-set-global-trackers', (e, globalTrackers) =>
@@ -75,19 +88,24 @@ function init () {
     getAudioMetadata(infoHash, index))
   ipcRenderer.on('wt-start-server', (e, infoHash) =>
     startServer(infoHash))
-  ipcRenderer.on('wt-stop-server', () =>
-    stopServer())
+  ipcRenderer.on('wt-stop-server', () => {
+    stopServer()
+    setWatching(null)
+  })
+  ipcRenderer.on('wt-watch-file', (e, infoHash, fileIndex) =>
+    setWatching({ infoHash, fileIndex }))
   ipcRenderer.on('wt-select-files', (e, infoHash, selections) =>
     selectFiles(infoHash, selections))
 
   ipcRenderer.send('ipcReadyWebTorrent')
 
-  window.addEventListener('error', (e) =>
-    ipcRenderer.send('wt-uncaught-error', { message: e.error.message, stack: e.error.stack }),
-  true)
-
   setInterval(updateTorrentProgress, 1000)
   console.timeEnd('init')
+}
+
+function sendUncaughtError (err) {
+  console.error(err)
+  ipcRenderer.send('wt-uncaught-error', { message: err.message, stack: err.stack })
 }
 
 function listenToClientEvents () {
@@ -105,7 +123,8 @@ function setGlobalTrackers (globalTrackers) {
 function startTorrenting (torrentKey, torrentID, path, fileModtimes, selections) {
   console.log('starting torrent %s: %s', torrentKey, torrentID)
 
-  if (typeof torrentID === 'string' && /\.torrent$/i.test(torrentID)) {
+  const isFilePath = typeof torrentID === 'string' && !/^https?:/i.test(torrentID)
+  if (isFilePath && /\.torrent$/i.test(torrentID)) {
     if (!fs.existsSync(torrentID)) {
       ipcRenderer.send('wt-error', torrentKey, `Torrent file not found: ${torrentID}`)
       return
@@ -127,7 +146,7 @@ function startTorrenting (torrentKey, torrentID, path, fileModtimes, selections)
 
 function stopTorrenting (infoHash) {
   console.log('--- STOP TORRENTING: ', infoHash)
-  const torrent = client.get(infoHash)
+  const torrent = findTorrent(infoHash)
   if (torrent) torrent.destroy()
 }
 
@@ -150,7 +169,10 @@ function addTorrentEvents (torrent) {
     ipcRenderer.send('wt-parsed', torrent.key, torrent.infoHash, torrent.magnetURI))
   torrent.on('metadata', torrentMetadata)
   torrent.on('ready', torrentReady)
-  torrent.on('done', torrentDone)
+  torrent.on('done', () => {
+    checkSelectionDone(torrent)
+    saveFileModtimes(torrent)
+  })
 
   function torrentMetadata () {
     const info = getTorrentInfo(torrent)
@@ -166,18 +188,31 @@ function addTorrentEvents (torrent) {
 
     updateTorrentProgress()
   }
+}
 
-  function torrentDone () {
-    const info = getTorrentInfo(torrent)
-    ipcRenderer.send('wt-done', torrent.key, info)
+// The app considers a torrent done when all files that the user selected are. WebTorrent's
+// own `done` event waits for the other files too.
+function checkSelectionDone (torrent) {
+  const files = torrent.selectedFiles || torrent.files
+  const wasDone = torrent.isSelectionDone
+  torrent.isSelectionDone = files.length > 0 && files.every(file => file.done)
+  if (torrent.isSelectionDone && !wasDone) torrentDone(torrent)
+}
 
-    updateTorrentProgress()
+function torrentDone (torrent) {
+  const info = getTorrentInfo(torrent)
+  ipcRenderer.send('wt-done', torrent.key, info)
 
-    torrent.getFileModtimes((err, fileModtimes) => {
-      if (err) return onError(err)
-      ipcRenderer.send('wt-file-modtimes', torrent.key, fileModtimes)
-    })
-  }
+  updateTorrentProgress()
+}
+
+// If these didn't change, WebTorrent assumes on the next start that all files are complete.
+// So only save them when that's true, not when just the selected files are.
+function saveFileModtimes (torrent) {
+  torrent.getFileModtimes((err, fileModtimes) => {
+    if (err) return onError(err)
+    ipcRenderer.send('wt-file-modtimes', torrent.key, fileModtimes)
+  })
 }
 
 // Produces a JSON saveable summary of a torrent
@@ -247,60 +282,12 @@ function generateTorrentPoster (torrentKey) {
 }
 
 function updateTorrentProgress () {
-  const progress = getTorrentProgress()
-  // TODO: diff torrent-by-torrent, not once for the whole update
-  if (prevProgress && util.isDeepStrictEqual(progress, prevProgress)) {
-    return /* don't send heavy object if it hasn't changed */
-  }
-  ipcRenderer.send('wt-progress', progress)
-  prevProgress = progress
-}
-
-function getTorrentProgress () {
-  // First, track overall progress
-  const progress = client.progress
-  const hasActiveTorrents = client.torrents.some(torrent => torrent.progress !== 1)
-
-  // Track progress for every file in each torrent
-  // TODO: ideally this would be tracked by WebTorrent, which could do it
-  // more efficiently than looping over torrent.bitfield
-  const torrentProg = client.torrents.map(torrent => {
-    const fileProg = torrent.files && torrent.files.map(file => {
-      const numPieces = file._endPiece - file._startPiece + 1
-      let numPiecesPresent = 0
-      for (let piece = file._startPiece; piece <= file._endPiece; piece++) {
-        if (torrent.bitfield.get(piece)) numPiecesPresent++
-      }
-      return {
-        startPiece: file._startPiece,
-        endPiece: file._endPiece,
-        numPieces,
-        numPiecesPresent
-      }
-    })
-    return {
-      torrentKey: torrent.key,
-      ready: torrent.ready,
-      progress: torrent.progress,
-      downloaded: torrent.downloaded,
-      downloadSpeed: torrent.downloadSpeed,
-      uploadSpeed: torrent.uploadSpeed,
-      numPeers: torrent.numPeers,
-      length: torrent.length,
-      bitfield: torrent.bitfield,
-      files: fileProg
-    }
-  })
-
-  return {
-    torrents: torrentProg,
-    progress,
-    hasActiveTorrents
-  }
+  const progress = torrentProgress.getChanges(client)
+  if (progress) ipcRenderer.send('wt-progress', progress)
 }
 
 function startServer (infoHash) {
-  const torrent = client.get(infoHash)
+  const torrent = findTorrent(infoHash)
   if (torrent.ready) startServerFromReadyTorrent(torrent)
   else torrent.once('ready', () => startServerFromReadyTorrent(torrent))
 }
@@ -309,8 +296,9 @@ function startServerFromReadyTorrent (torrent) {
   if (server) return
 
   // start the streaming torrent-to-http server
-  server = torrent.createServer()
+  server = createTorrentServer(torrent)
   server.listen(0, () => {
+    if (!server) return // Stopped in the meantime
     const port = server.address().port
     const urlSuffix = ':' + port
     const info = {
@@ -334,7 +322,7 @@ function stopServer () {
 console.log('Initializing...')
 
 function getAudioMetadata (infoHash, index) {
-  const torrent = client.get(infoHash)
+  const torrent = findTorrent(infoHash)
   const file = torrent.files[index]
 
   // Set initial matadata to display the filename first.
@@ -342,21 +330,24 @@ function getAudioMetadata (infoHash, index) {
   ipcRenderer.send('wt-audio-metadata', infoHash, index, metadata)
 
   const options = {
-    native: false,
     skipCovers: true,
-    fileSize: file.length,
-    observer: () => {
+    observer: ({ metadata }) => {
       ipcRenderer.send('wt-audio-metadata', infoHash, index, {
         common: metadata.common,
         format: metadata.format
       })
     }
   }
-  const onMetadata = file.done
+  const mm = require('music-metadata')
+  let onMetadata
+  if (file.done) {
     // If completed; use direct file access
-    ? mm.parseFile(path.join(torrent.path, file.path), options)
-    // otherwise stream
-    : mm.parseStream(file.createReadStream(), file.name, options)
+    onMetadata = mm.parseFile(path.join(torrent.path, file.path), options)
+  } else {
+    const stream = createFileStream(file, { start: 0, end: file.length - 1, background: true })
+    onMetadata = mm.parseStream(stream, { path: file.name, size: file.length }, options)
+      .finally(() => stream.destroy())
+  }
 
   onMetadata
     .then(
@@ -377,7 +368,7 @@ function selectFiles (torrentOrInfoHash, selections) {
   // Get the torrent object
   let torrent
   if (typeof torrentOrInfoHash === 'string') {
-    torrent = client.get(torrentOrInfoHash)
+    torrent = findTorrent(torrentOrInfoHash)
   } else {
     torrent = torrentOrInfoHash
   }
@@ -400,18 +391,41 @@ function selectFiles (torrentOrInfoHash, selections) {
   }
 
   // Remove default selection (whole torrent)
-  torrent.deselect(0, torrent.pieces.length - 1, false)
+  torrent.deselect(0, torrent.pieces.length - 1)
 
-  // Add selections (individual files)
-  selections.forEach((selection, i) => {
-    const file = torrent.files[i]
-    if (selection) {
-      file.select()
-    } else {
-      console.log('deselecting file ' + i + ' of torrent ' + torrent.name)
-      file.deselect()
-    }
-  })
+  if (!torrent.selectedFiles) {
+    torrent.files.forEach((file, i) => file.on('done', () => {
+      checkSelectionDone(torrent)
+      if (isWatching(torrent, i)) updateDownloadOrder(torrent)
+    }))
+  }
+  torrent.selectedFiles = torrent.files.filter((file, i) => selections[i])
+  updateDownloadOrder(torrent)
+  checkSelectionDone(torrent)
+}
+
+function setWatching (newWatching) {
+  const previous = watching
+  watching = newWatching
+  client.torrents
+    .filter(({ infoHash }) => infoHash === previous?.infoHash || infoHash === watching?.infoHash)
+    .forEach(updateDownloadOrder)
+}
+
+function isWatching (torrent, fileIndex) {
+  return watching?.infoHash === torrent.infoHash && watching.fileIndex === fileIndex
+}
+
+function updateDownloadOrder (torrent) {
+  // If it isn't ready yet, selectFiles calls this later
+  if (torrent.destroyed || !torrent.selectedFiles) return
+  const watchedFile = torrent.files.find((file, i) => isWatching(torrent, i))
+  setDownloadOrder(torrent, torrent.selectedFiles, watchedFile)
+}
+
+// Gets a WebTorrent handle by infoHash. Unlike client.get() this is synchronous.
+function findTorrent (infoHash) {
+  return client.torrents.find((x) => x.infoHash === infoHash)
 }
 
 // Gets a WebTorrent handle by torrentKey

@@ -15,7 +15,7 @@ const main = module.exports = {
 }
 
 const { app, BrowserWindow, screen } = require('electron')
-const debounce = require('debounce')
+const debounce = require('debounce').default
 
 const config = require('../../config')
 const log = require('../log')
@@ -124,7 +124,8 @@ function hide () {
 }
 
 function send (...args) {
-  if (!main.win) return
+  // Other processes can still send messages while the app quits
+  if (!main.win || main.win.isDestroyed()) return
   main.win.send(...args)
 }
 

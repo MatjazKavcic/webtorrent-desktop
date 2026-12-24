@@ -1,0 +1,11 @@
+{
+  "name": "cross-fetch-ponyfill",
+  "description": "Makes HTTP requests with Node.js instead of Chromium",
+  "version": "1.0.3",
+  "private": true,
+  "type": "module",
+  "exports": "./index.js",
+  "dependencies": {
+    "node-fetch": "^3.3.2"
+  }
+}

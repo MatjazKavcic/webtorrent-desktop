@@ -38,15 +38,31 @@ if (config.IS_PRODUCTION) {
 if (process.platform === 'win32') {
   const squirrelWin32 = require('./squirrel-win32')
   shouldQuit = squirrelWin32.handleEvent(argv[0])
-  argv = argv.filter((arg) => !arg.includes('--squirrel'))
+  argv = argv.filter((arg) => !arg.startsWith('--squirrel'))
 }
 
-if (!shouldQuit && !config.IS_PORTABLE) {
-  // Prevent multiple instances of app from running at same time. New instances
-  // signal this instance and quit. Note: This feature creates a lock file in
-  // %APPDATA%\Roaming\WebTorrent so we do not do it for the Portable App since
-  // we want to be "silent" as well as "portable".
-  if (!app.requestSingleInstanceLock()) {
+if (config.IS_PORTABLE) {
+  const path = require('path')
+  // Put all user data into the "Portable Settings" folder
+  app.setPath('userData', config.CONFIG_PATH)
+  // Put Electron crash files, etc. into the "Portable Settings\Temp" folder
+  app.setPath('temp', path.join(config.CONFIG_PATH, 'Temp'))
+}
+
+if (!shouldQuit) {
+  // Prevent multiple instances of app from running at same time, since they would overwrite
+  // each other's torrent list. New instances signal this instance and quit. The lock belongs
+  // to the user data folder, so the Portable App has its own.
+  //
+  // The arguments are sent without the app path of a development copy, since the other
+  // instance may be an installed app that doesn't know it. It can also have another working
+  // directory, so files need their full path.
+  const fs = require('fs')
+  const path = require('path')
+  const newArgv = argv
+    .filter(arg => arg !== '.' && !isAppPath(arg))
+    .map(arg => fs.existsSync(arg) ? path.resolve(arg) : arg)
+  if (!app.requestSingleInstanceLock({ argv: newArgv })) {
     shouldQuit = true
   }
 }
@@ -54,18 +70,22 @@ if (!shouldQuit && !config.IS_PORTABLE) {
 if (shouldQuit) {
   app.quit()
 } else {
+  // Not during development, since an older installed version may still need the old folder
+  if (config.OLD_CONFIG_PATH && config.IS_PRODUCTION) {
+    try {
+      require('./move-config')(config.OLD_CONFIG_PATH, config.NEW_CONFIG_PATH)
+    } catch (err) {
+      console.error('Could not move the torrent list, so it stays in the old folder', err)
+    }
+  }
   init()
 }
 
 function init () {
-  app.on('second-instance', (event, commandLine, workingDirectory) => onAppOpen(commandLine))
-  if (config.IS_PORTABLE) {
-    const path = require('path')
-    // Put all user data into the "Portable Settings" folder
-    app.setPath('userData', config.CONFIG_PATH)
-    // Put Electron crash files, etc. into the "Portable Settings\Temp" folder
-    app.setPath('temp', path.join(config.CONFIG_PATH, 'Temp'))
-  }
+  app.on('second-instance', (event, commandLine, workingDirectory, data) => {
+    // Older versions don't send `data`
+    onAppOpen(data?.argv || sliceArgv(commandLine))
+  })
 
   let isReady = false // app ready, windows can be created
   app.ipcReady = false // main window has finished loading and IPC is ready
@@ -77,7 +97,13 @@ function init () {
   }, onReady)
 
   function onReady (err, results) {
-    if (err) throw err
+    if (err) {
+      // Don't start with an empty torrent list, since that would replace the existing one
+      const { dialog } = require('electron')
+      dialog.showErrorBox('WebTorrent could not read its torrent list', err.message)
+      app.exit(1)
+      return
+    }
 
     isReady = true
     const state = results.state
@@ -179,8 +205,6 @@ function onOpen (e, torrentId) {
 }
 
 function onAppOpen (newArgv) {
-  newArgv = sliceArgv(newArgv)
-
   if (app.ipcReady) {
     log('Second app instance opened, but was prevented:', newArgv)
     windows.main.show()

@@ -12,6 +12,7 @@ const config = require('../config')
 const { setDownloadOrder } = require('./lib/download-order')
 const { TorrentKeyNotFoundError } = require('./lib/errors')
 const createTorrentServer = require('./lib/torrent-server')
+const { replaceSlowPeers } = require('./lib/torrent-peers')
 const torrentPoster = require('./lib/torrent-poster')
 const TorrentProgress = require('./lib/torrent-progress')
 const { createFileStream } = require('./lib/torrent-stream')
@@ -65,6 +66,9 @@ window.addEventListener('error', (e) => sendUncaughtError(e.error || e), true)
 // of them are.
 const MAX_PEERS = 100
 
+// How often to replace the slowest peers of each torrent
+const REPLACE_PEERS_INTERVAL = 5000 // ms
+
 init().catch(sendUncaughtError)
 
 async function init () {
@@ -100,6 +104,7 @@ async function init () {
   ipcRenderer.send('ipcReadyWebTorrent')
 
   setInterval(updateTorrentProgress, 1000)
+  setInterval(() => client.torrents.forEach(torrent => replaceSlowPeers(torrent)), REPLACE_PEERS_INTERVAL)
   console.timeEnd('init')
 }
 

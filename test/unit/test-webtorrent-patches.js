@@ -276,6 +276,25 @@ test('requests: a fast peer takes the block of a slow one, which stops', async t
   t.notOk(torrent._request(slow, 0, true), 'the slow peer does not get it back')
 })
 
+test('requests: web seeds leave a few blocks to peers, if there are any', async t => {
+  const { torrent, createWire } = await createSmallTorrent()
+  const webSeed = createWire(MB, 'webSeed')
+  const peer = createWire(MB)
+  peer.peerPieces.set(0)
+  webSeed.requests.push({})
+  webSeed.request = () => {}
+
+  torrent.wires = [webSeed, peer]
+  t.notOk(torrent._request(webSeed, 0, false))
+  torrent.pieces[0].maxRow = 1
+  t.ok(torrent._request(webSeed, 0, false), 'the player waits for it')
+
+  torrent.pieces[0].cancelRemaining(0)
+  torrent.pieces[0].maxRow = null
+  peer.peerChoking = true
+  t.ok(torrent._request(webSeed, 0, false), 'no peer can send it')
+})
+
 test('requests: new peers get some time', async t => {
   const { torrent, createWire } = await createSmallTorrent()
   const [newPeer, fast] = [0, MB].map(speed => createWire(speed))

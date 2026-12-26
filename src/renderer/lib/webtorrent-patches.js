@@ -8,7 +8,8 @@ const crypto = require('crypto')
 const path = require('path')
 
 const {
-  cancelRequest, getExpectedBlocksPerSecond, getSecondsForNext, getSortedRequests, isMuchSooner
+  MAX_WEB_SEED_BLOCKS, MIN_WEB_SEED_BLOCKS, cancelRequest, getExpectedBlocksPerSecond, getSecondsForNext,
+  getSortedRequests, isMuchSooner
 } = require('./peer-speed')
 const { isRejected } = require('./torrent-peers')
 
@@ -28,12 +29,6 @@ const CONNECTION_METHODS = [
 
 // How many peers to remember the connection attempts of, for each torrent
 const MAX_CONNECT_ATTEMPTS_ENTRIES = 1000
-
-// Get at most this many blocks with each request to a web seed (1 MB)
-const MAX_WEB_SEED_BLOCKS = 64
-
-// Leave less than this many blocks to other peers
-const MIN_WEB_SEED_BLOCKS = 16
 
 module.exports = {
   loadWebTorrent,
@@ -176,12 +171,17 @@ function patchTorrent (proto) {
     }
   }
 
-  // Every request to a web seed takes a while to start. So leave a few blocks to other peers, if
-  // it has something else to do.
+  // Every request to a web seed takes a while to start. So leave a few blocks to peers if it has
+  // something else to do, but not if the player waits for them or no peer can send them.
   const request = proto._request
   proto._request = function (wire, index, hotswap) {
-    if (wire.type === 'webSeed' && wire.requests.length > 0 &&
-        this.pieces[index]?.getLongestRow().count < MIN_WEB_SEED_BLOCKS) return false
+    if (wire.type === 'webSeed' && wire.requests.length > 0) {
+      const piece = this.pieces[index]
+      if (piece && !piece.maxRow && piece.getLongestRow().count < MIN_WEB_SEED_BLOCKS &&
+          this.wires.some(other => other.type !== 'webSeed' && !other.peerChoking && other.peerPieces.get(index))) {
+        return false
+      }
+    }
     return request.call(this, wire, index, hotswap)
   }
 

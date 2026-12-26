@@ -6,8 +6,16 @@
 // Peers send pieces in blocks of this size
 const BLOCK_BYTES = 16 * 1024
 
+// Get about this many blocks (1 MB) with each request to a web seed
+const MAX_WEB_SEED_BLOCKS = 64
+
+// Leave less than this many blocks to peers, if there are any
+const MIN_WEB_SEED_BLOCKS = 16
+
 module.exports = {
   BLOCK_BYTES,
+  MAX_WEB_SEED_BLOCKS,
+  MIN_WEB_SEED_BLOCKS,
   cancelRequest,
   getBlocksPerSecond,
   getExpectedBlocksPerSecond,

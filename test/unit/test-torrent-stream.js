@@ -277,29 +277,36 @@ test('stream: peers switch when the player gets to the first missing piece', asy
 })
 
 test('stream: web seeds get as much of a piece as they can send in the same time', async t => {
-  const torrent = createTorrent([])
-  const requests = []
-  torrent.wires = [createWire([], 1e6), createWire([], 3e6, 'webSeed')]
-  torrent._request = (wire, piece) => {
-    if (piece === 5 && wire.type === 'webSeed') requests.push(torrent.pieces[piece].maxRow)
-    return false
-  }
-  const start = () => {
+  // Returns the number of blocks of piece 5 that each web seed is asked for
+  const getRows = async (count, peerSpeeds, webSpeeds) => {
+    const torrent = createTorrent([])
+    let numFree = count
+    torrent.pieces[5].getLongestRow = () => ({ first: 0, count: numFree })
+    const webSeeds = webSpeeds.map(speed => createWire([], speed, 'webSeed'))
+    torrent.wires = [...peerSpeeds.map(speed => createWire([], speed)), ...webSeeds]
+    const rows = webSpeeds.map(() => 0)
+    torrent._request = (wire, piece) => {
+      if (piece !== 5 || numFree === 0) return false
+      const isWebSeed = wire.type === 'webSeed'
+      const numBlocks = isWebSeed ? Math.min(torrent.pieces[5].maxRow, numFree) : 1
+      numFree -= numBlocks
+      if (isWebSeed) rows[webSeeds.indexOf(wire)] += numBlocks
+      wire.requests.push({ piece, offset: 0, length: 16384 })
+      return true
+    }
     const stream = createFileStream(torrent.files[0], { start: 5 * PIECE_LENGTH - 500, end: 8999 })
     stream.resume()
-    return stream
+    await tick()
+    stream.destroy()
+    t.notOk(torrent.pieces[5].maxRow)
+    return rows
   }
-  const stream = start()
-  await tick()
-  t.deepEqual(requests, [3], '3 of 4 blocks')
-  t.equal(torrent.pieces[5].maxRow, null)
-  stream.destroy()
-
-  torrent.wires = [createWire([], 0, 'webSeed')]
-  const stream2 = start()
-  await tick()
-  t.deepEqual(requests, [3], 'nothing if the speeds are not known')
-  stream2.destroy()
+  t.deepEqual(await getRows(80, [1e6], [3e6]), [60])
+  t.deepEqual(await getRows(32, [1e4], [3e6]), [32], 'everything if only a few blocks are left')
+  t.deepEqual(await getRows(32, [1e6, 1e6], [1e6]), [0], 'nothing if it is only a few blocks')
+  t.deepEqual(await getRows(32, [], [1e6, 3e6]), [0, 32], 'only the fastest one for a small piece')
+  t.deepEqual(await getRows(256, [], [1e6, 3e6]), [64, 192], 'several for a large one')
+  t.deepEqual(await getRows(5, [], [0]), [5], 'the last blocks, if there are no peers')
 })
 
 test('stream: only the first missing piece comes before anything else', async t => {

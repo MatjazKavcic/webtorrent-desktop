@@ -3,7 +3,8 @@
  * peer sends what. Needs the properties that webtorrent-patches.js adds to requests.
  */
 const {
-  BLOCK_BYTES, cancelRequest, getBlocksPerSecond, getSecondsForNext, getSortedRequests, isMuchSooner
+  BLOCK_BYTES, MAX_WEB_SEED_BLOCKS, MIN_WEB_SEED_BLOCKS, cancelRequest, getBlocksPerSecond,
+  getSecondsForNext, getSortedRequests, isMuchSooner
 } = require('./peer-speed')
 
 module.exports = {
@@ -53,8 +54,12 @@ function rushPieces (torrent, firstPiece, lastPiece) {
     for (let piece = firstPiece; piece <= lastPiece; piece++) {
       if (torrent.bitfield.get(piece)) continue
       const peersWithPiece = peers.filter(({ wire }) => wire.peerPieces.get(piece))
-      requestFromWebSeeds(torrent, piece, peersWithPiece)
+      const webSeeds = torrent.wires.filter(wire =>
+        wire.type === 'webSeed' && !wire.destroyed && !wire.peerChoking && wire.peerPieces.get(piece))
+      requestFromWebSeeds(torrent, piece, webSeeds, peersWithPiece)
       requestFreeBlocks(torrent, piece, peersWithPiece)
+      // What's left if all peers have enough to do, also if it's only a few blocks
+      webSeeds.forEach(wire => requestRow(torrent, piece, wire, MAX_WEB_SEED_BLOCKS))
       replaceSlowRequests(torrent, piece, peersWithPiece)
     }
   }
@@ -85,22 +90,31 @@ function createPeer (wire, firstPiece, lastPiece) {
 
 // Gives web seeds as much of the piece as they can send in the same time as all peers together
 // need for the rest
-function requestFromWebSeeds (torrent, piece, peers) {
-  const webSeeds = torrent.wires.filter(wire =>
-    wire.type === 'webSeed' && !wire.destroyed && !wire.peerChoking && wire.peerPieces.get(piece))
-  if (webSeeds.length === 0) return
-  const totalSpeed = [...webSeeds, ...peers.map(({ wire }) => wire)]
-    .reduce((sum, wire) => sum + wire.downloadSpeed(), 0)
-  if (totalSpeed === 0) return
+function requestFromWebSeeds (torrent, piece, webSeeds, peers) {
+  const getSpeed = wires => wires.reduce((sum, wire) => sum + wire.downloadSpeed(), 0)
+  const webSpeed = getSpeed(webSeeds)
+  if (webSpeed === 0) return
+  const { count } = torrent.pieces[piece].getLongestRow()
+  let numBlocks = Math.round(count * webSpeed / (webSpeed + getSpeed(peers.map(({ wire }) => wire))))
+  if (count - numBlocks < MIN_WEB_SEED_BLOCKS) numBlocks = count
+  else if (numBlocks < MIN_WEB_SEED_BLOCKS) return
 
-  const pieceState = torrent.pieces[piece]
-  const { count } = pieceState.getLongestRow()
-  for (const wire of webSeeds) {
-    // See webtorrent-patches.js
-    pieceState.maxRow = Math.floor(count * wire.downloadSpeed() / totalSpeed)
-    if (pieceState.maxRow > 0) torrent._request(wire, piece, false)
+  // It can take a second until a web seed starts to send, so only use several for large rows
+  const numRows = Math.max(1, Math.floor(numBlocks / MAX_WEB_SEED_BLOCKS))
+  const getScore = wire => wire.downloadSpeed() / (wire.requests.length + 1)
+  const fastest = [...webSeeds].sort((a, b) => getScore(b) - getScore(a)).slice(0, numRows)
+  const totalSpeed = getSpeed(fastest)
+  for (const wire of fastest) {
+    requestRow(torrent, piece, wire, Math.ceil(numBlocks * wire.downloadSpeed() / totalSpeed))
   }
+}
+
+function requestRow (torrent, piece, webSeed, maxRow) {
+  const pieceState = torrent.pieces[piece]
+  pieceState.maxRow = maxRow // See webtorrent-patches.js
+  const isRequested = torrent._request(webSeed, piece, false)
   pieceState.maxRow = null
+  return isRequested
 }
 
 function requestFreeBlocks (torrent, piece, peers) {
